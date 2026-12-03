@@ -122,6 +122,7 @@ export async function api(url, { method = 'GET', body, signal, blob = false } = 
     if (!response.ok) {
         const error = new Error(result.error || 'La demande a échoué (' + response.status + ').');
         error.status = response.status;
+        error.data = result;
         error.correlation = result.correlation;
         error.uncertain = result.uncertain;
         throw error;

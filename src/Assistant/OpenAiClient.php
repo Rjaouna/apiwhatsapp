@@ -3,6 +3,7 @@
 namespace App\Assistant;
 
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Contracts\HttpClient\Exception\TimeoutExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
@@ -14,7 +15,7 @@ final readonly class OpenAiClient
     {
         try {
             $response = $this->http->request('POST', 'https://api.openai.com/v1/responses', [
-                'auth_bearer' => $config['key'], 'max_redirects' => 0, 'timeout' => 12, 'max_duration' => 25,
+                'auth_bearer' => $config['key'], 'max_redirects' => 0, 'timeout' => 18, 'max_duration' => 25,
                 'json' => [
                     'model' => $config['model'], 'store' => false, 'max_output_tokens' => 700,
                     'instructions' => $instructions, 'input' => $input,
@@ -25,27 +26,21 @@ final readonly class OpenAiClient
                             'properties' => ['reply' => ['type' => ['string', 'null']], 'handoff' => ['type' => 'boolean']],
                         ],
                     ]],
-                ],
+                ] + ($config['model'] === 'gpt-6-luna' ? ['reasoning' => ['effort' => 'none']] : []),
             ]);
             $status = $response->getStatusCode();
             $body = json_decode($response->getContent(false), true);
-        } catch (TransportExceptionInterface) {
-            throw new OpenAiException('La connexion à OpenAI a échoué.', true);
+        } catch (TransportExceptionInterface $error) {
+            throw $this->transportError($error);
         }
         if ($status < 200 || $status >= 300) {
-            $message = match ($status) {
-                401 => 'OpenAI a refusé la clé API.',
-                403 => 'La clé API n’a pas accès à ce projet ou à ce modèle OpenAI.',
-                404 => 'Le modèle OpenAI est introuvable ou inaccessible avec cette clé.',
-                429 => ($body['error']['code'] ?? null) === 'insufficient_quota'
-                    ? 'Le projet OpenAI a épuisé son quota. Vérifiez la facturation.'
-                    : 'OpenAI limite temporairement les appels.',
-                default => 'OpenAI a refusé la requête (HTTP '.$status.'). Vérifiez le modèle configuré.',
-            };
-            throw new OpenAiException($message, $status >= 500 || ($status === 429 && ($body['error']['code'] ?? null) !== 'insufficient_quota'));
+            throw $this->httpError($status, $body);
         }
-        if (($body['status'] ?? null) !== 'completed') {
-            throw new OpenAiException('OpenAI n’a pas terminé la génération.');
+        if (!is_string($body['status'] ?? null)) {
+            throw new OpenAiException('La réponse HTTPS reçue ne correspond pas à une réponse de génération OpenAI.', 'http', $status);
+        }
+        if ($body['status'] !== 'completed') {
+            throw new OpenAiException('OpenAI n’a pas terminé la génération avec ce modèle.', 'generation', $status);
         }
         foreach ($body['output'] ?? [] as $item) {
             if (($item['type'] ?? null) !== 'message') {
@@ -73,6 +68,42 @@ final readonly class OpenAiClient
             }
         }
 
-        throw new OpenAiException('OpenAI a renvoyé une réponse dans un format inattendu.');
+        throw new OpenAiException('OpenAI a renvoyé une réponse dans un format inattendu.', 'response_format', $status);
+    }
+
+    private function transportError(TransportExceptionInterface $error): OpenAiException
+    {
+        $detail = strtolower($error->getMessage());
+        [$diagnostic, $message] = match (true) {
+            $error instanceof TimeoutExceptionInterface, str_contains($detail, 'timed out'), str_contains($detail, 'timeout') =>
+                ['timeout', 'Le serveur n’a pas reçu la réponse OpenAI dans le délai imparti.'],
+            str_contains($detail, 'proxy') =>
+                ['proxy', 'Le proxy du serveur empêche la connexion à OpenAI.'],
+            str_contains($detail, 'resolve'), str_contains($detail, 'getaddrinfo'), str_contains($detail, 'name resolution') =>
+                ['dns', 'Le serveur ne parvient pas à résoudre le nom api.openai.com.'],
+            str_contains($detail, 'certificate'), str_contains($detail, 'tls'), str_contains($detail, 'ssl') =>
+                ['tls', 'La connexion sécurisée (TLS) entre le serveur et OpenAI a échoué. Vérifiez les certificats PHP et la configuration réseau de l’hébergement.'],
+            default => ['network', 'Le serveur n’a pas pu terminer l’appel HTTPS à OpenAI. Vérifiez la connexion sortante de l’hébergement.'],
+        };
+
+        return new OpenAiException($message, $diagnostic, retryable: true);
+    }
+
+    private function httpError(int $status, mixed $body): OpenAiException
+    {
+        $providerError = is_array($body['error'] ?? null) ? $body['error'] : null;
+        $quota = ($providerError['code'] ?? null) === 'insufficient_quota';
+        [$diagnostic, $message] = match (true) {
+            $status >= 500 => ['provider', 'Le service OpenAI est temporairement indisponible.'],
+            $providerError === null => ['http', 'Le serveur a reçu une réponse HTTP '.$status.' sans erreur JSON OpenAI. Vérifiez le proxy ou le filtrage de l’hébergement.'],
+            $status === 401 => ['authentication', 'OpenAI a refusé la clé API. Vérifiez qu’elle est correcte et toujours active.'],
+            $status === 403 => ['permissions', 'OpenAI a refusé l’accès. Vérifiez les droits de la clé pour la génération de réponses, le projet et le modèle.'],
+            $status === 404 => ['model', 'Le modèle sélectionné est introuvable ou inaccessible avec cette clé.'],
+            $status === 429 && $quota => ['quota', 'Le projet OpenAI a épuisé son quota. Vérifiez la facturation et le budget du projet.'],
+            $status === 429 => ['rate_limit', 'OpenAI limite temporairement les appels. Réessayez dans quelques instants.'],
+            default => ['request', 'OpenAI a refusé la requête (HTTP '.$status.'). Vérifiez le modèle sélectionné.'],
+        };
+
+        return new OpenAiException($message, $diagnostic, $status, $status >= 500 || ($status === 429 && !$quota));
     }
 }

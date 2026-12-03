@@ -4,6 +4,7 @@ namespace App\Controller;
 
 use App\Assistant\AgentSettings;
 use App\Assistant\OpenAiClient;
+use App\Assistant\OpenAiException;
 use App\Catalog\CsvStock;
 use App\Http\ApiInput;
 use App\Repository\OperationsRepository;
@@ -11,6 +12,7 @@ use App\Security\WriteGuard;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
@@ -76,12 +78,36 @@ final class AutomationController extends AbstractController
     public function testAssistant(Request $request, OpenAiClient $client): JsonResponse
     {
         $this->guard->check($request);
-        $answer = $client->respond($this->agent->configuration(), 'Test de connexion. Réponds avec OK et handoff=false.',
-            [['role' => 'user', 'content' => 'Confirme la connexion.']]);
-        if ($answer['draft'] === null || $answer['handoff']) {
-            throw new \DomainException('OpenAI a répondu, mais le test de génération n’a pas abouti.');
+        $config = $this->agent->configuration();
+        try {
+            $answer = $client->respond($config, 'Test de connexion. Réponds avec OK et handoff=false.',
+                [['role' => 'user', 'content' => 'Confirme la connexion.']]);
+            if ($answer['draft'] === null || $answer['handoff']) {
+                throw new OpenAiException('La clé est acceptée. Le modèle n’a produit aucun texte utilisable pour ce test.', 'generation', 200);
+            }
+            $successful = true;
+            $message = 'Clé acceptée et génération vérifiée avec le modèle sélectionné.';
+            $keyState = 'verified';
+            $diagnostic = null;
+            $httpStatus = 200;
+        } catch (OpenAiException $error) {
+            $successful = false;
+            $message = $error->getMessage();
+            $diagnostic = $error->diagnostic;
+            $httpStatus = $error->httpStatus;
+            $keyState = match ($diagnostic) {
+                'authentication' => 'rejected',
+                'generation', 'response_format' => 'verified',
+                default => 'unverified',
+            };
         }
+        if (!$this->agent->recordTest($config['revision'], $successful, $keyState, $message, $diagnostic, $httpStatus)) {
+            throw new ConflictHttpException('La clé ou le modèle a changé pendant le test. Relancez la vérification.');
+        }
+        $status = $this->agent->status();
 
-        return $this->json(['message' => 'Connexion OpenAI et génération vérifiées.']);
+        return $successful
+            ? $this->json(['message' => $message, 'assistant' => $status])
+            : $this->json(['error' => $message, 'assistant' => $status], 422);
     }
 }

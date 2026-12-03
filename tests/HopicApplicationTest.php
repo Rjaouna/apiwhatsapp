@@ -13,6 +13,7 @@ use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -41,6 +42,60 @@ final class HopicApplicationTest extends WebTestCase
         foreach (['messenger_messages', 'webhook_event', 'delivery_receipt', 'whats_app_contact', 'api_request_log', 'audit_log', 'application_setting', 'app_user', 'stock_item'] as $table) {
             $this->db->executeStatement('DELETE FROM '.$table);
         }
+    }
+
+    public function testAssistantStoresTheLastVerificationForTheSavedKeyAndModel(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->client->request('GET', '/agent-ia');
+        self::assertSelectorExists('select[name="model"]');
+        $this->client->request('GET', '/api/assistant');
+        self::assertSame('missing', $this->json()['keyState']);
+        self::assertArrayHasKey('gpt-6-luna', $this->json()['models']);
+
+        $config = ['model' => 'gpt-6-luna', 'instructions' => '', 'enabled' => false];
+        $secret = 'sk-fake-verification-test-only';
+        $this->write('PUT', '/api/assistant', $config + ['key' => $secret], $csrf);
+        self::assertResponseIsSuccessful();
+        self::assertTrue($this->json()['hasKey']);
+        self::assertFalse($this->json()['enabled']);
+        self::assertSame('unverified', $this->json()['keyState']);
+
+        $calls = 0;
+        self::getContainer()->set('app.openai_http_client', new MockHttpClient(static function (string $method, string $url, array $options) use (&$calls): MockResponse {
+            self::assertSame(['effort' => 'none'], json_decode($options['body'], true)['reasoning']);
+
+            return match (++$calls) {
+                1 => throw new TransportException('SSL certificate problem: private-technical-details'),
+                2 => new MockResponse('{"error":{"code":"invalid_api_key","message":"private-technical-details"}}', ['http_code' => 401]),
+                default => new MockResponse('{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{\"reply\":\"OK\",\"handoff\":false}"}]}]}'),
+            };
+        }));
+        $this->write('POST', '/api/assistant/test', [], $csrf);
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame('tls', $this->json()['assistant']['lastTest']['diagnostic']);
+        self::assertSame('unverified', $this->json()['assistant']['keyState']);
+        self::assertStringNotContainsString('private-technical-details', $this->client->getResponse()->getContent());
+
+        $this->write('POST', '/api/assistant/test', [], $csrf);
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame('rejected', $this->json()['assistant']['keyState']);
+        self::assertSame(401, $this->json()['assistant']['lastTest']['httpStatus']);
+        $this->client->request('GET', '/api/assistant');
+        self::assertSame('rejected', $this->json()['keyState']);
+        self::assertStringNotContainsString($secret, $this->client->getResponse()->getContent());
+
+        $this->write('POST', '/api/assistant/test', [], $csrf);
+        self::assertResponseIsSuccessful();
+        self::assertTrue($this->json()['assistant']['lastTest']['successful']);
+        self::assertSame('verified', $this->json()['assistant']['keyState']);
+        self::assertFalse($this->json()['assistant']['enabled']);
+        $this->write('PUT', '/api/assistant', ['instructions' => 'Nouvelles consignes.'] + $config, $csrf);
+        self::assertSame('verified', $this->json()['keyState']);
+        $this->write('PUT', '/api/assistant', ['model' => 'gpt-5.4-mini'] + $config, $csrf);
+        self::assertSame('unverified', $this->json()['keyState']);
+        self::assertNull($this->json()['lastTest']);
+        self::assertTrue($this->json()['hasKey']);
     }
 
     public function testCsvImportAndAutomaticReplyUseOneCatalogAndRespectHumanPause(): void
