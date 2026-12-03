@@ -1,0 +1,12 @@
+{% extends 'base.html.twig' %}
+{% block title %}Administration · Hopic{% endblock %}
+{% block breadcrumb %}Administration{% endblock %}
+{% block content %}
+<div class="page-heading heading-with-controls"><div><h1>Administration</h1><p>Gérez l’accès des collaborateurs à Hopic.</p></div><button class="btn btn-primary" type="button" data-command="new-user"><i class="bi bi-person-plus" aria-hidden="true"></i> Ajouter un compte</button></div>
+<section class="panel">
+    <form class="list-filters" data-filters><label class="search-control"><i class="bi bi-search" aria-hidden="true"></i><input aria-label="Rechercher un compte" name="q" type="search" class="form-control" placeholder="Nom ou adresse e-mail…"></label></form>
+    <div class="table-responsive"><table class="table app-table"><thead><tr><th>Collaborateur</th><th>Rôle</th><th>Statut</th><th>Dernière connexion</th><th>Actions</th></tr></thead><tbody data-table><tr><td colspan="5"><div class="skeleton-line"></div></td></tr></tbody></table></div>
+    {% include 'partials/pagination.html.twig' %}
+</section>
+{% endblock %}
+

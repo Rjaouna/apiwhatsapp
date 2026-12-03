@@ -1,0 +1,12 @@
+{% extends 'base.html.twig' %}
+{% block title %}Contacts · Hopic{% endblock %}
+{% block breadcrumb %}Contacts{% endblock %}
+{% block content %}
+<div class="page-heading heading-with-controls"><div><h1>Contacts</h1><p>Retrouvez les clients et ouvrez leurs conversations.</p></div><button type="button" class="btn btn-primary" data-command="new-contact"><i class="bi bi-person-plus" aria-hidden="true"></i> Nouveau contact</button></div>
+<section class="panel">
+    <form class="list-filters" data-filters><label class="search-control"><i class="bi bi-search" aria-hidden="true"></i><input aria-label="Rechercher un contact" name="q" type="search" class="form-control" placeholder="Nom ou numéro WhatsApp…"></label></form>
+    <div class="table-responsive"><table class="table app-table"><thead><tr><th>Contact</th><th>Numéro ou identifiant WhatsApp</th><th>Dernière activité</th><th>Ajouté le</th><th>Actions</th></tr></thead><tbody data-table><tr><td colspan="5"><div class="skeleton-line"></div></td></tr></tbody></table></div>
+    {% include 'partials/pagination.html.twig' %}
+</section>
+{% endblock %}
+

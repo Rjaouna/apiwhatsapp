@@ -1,0 +1,9 @@
+services:
+    app.meta_http_client:
+        class: Symfony\Component\HttpClient\MockHttpClient
+        public: true
+        arguments:
+            - '@App\Tests\NoExternalRequests'
+    App\Tests\NoExternalRequests:
+        class: App\Tests\NoExternalRequests
+

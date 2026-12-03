@@ -1,0 +1,62 @@
+{% extends 'base.html.twig' %}
+{% block title %}Messagerie · Hopic{% endblock %}
+{% block breadcrumb %}Messagerie{% endblock %}
+{% block content %}
+<div class="page-heading heading-with-controls"><div><h1>Messagerie</h1><p>Répondez à vos clients et suivez les conversations.</p></div><a class="btn btn-primary" href="{{ path('app_contacts') }}"><i class="bi bi-person-plus" aria-hidden="true"></i> Ouvrir un contact</a></div>
+<section class="panel inbox-grid" data-inbox data-view="list" aria-label="Messagerie WhatsApp">
+    <div class="inbox-list">
+        <div class="inbox-list-head"><h2>Conversations</h2><form data-filters class="inbox-filters">
+            <label class="search-control"><i class="bi bi-search" aria-hidden="true"></i><input aria-label="Rechercher une conversation" name="q" type="search" class="form-control" placeholder="Nom ou numéro…"></label>
+            <select class="form-select" name="status" aria-label="Statut des conversations"><option value="active">Actives</option><option value="archived">Archivées</option><option value="">Tous les statuts</option></select>
+        </form></div>
+        <div class="conversation-list" data-conversation-list><div class="skeleton-line m-3"></div></div>
+        {% include 'partials/pagination.html.twig' %}
+    </div>
+    <div class="inbox-thread">
+        <div class="inbox-empty" data-inbox-empty><span class="empty-icon"><i class="bi bi-chat-dots" aria-hidden="true"></i></span><h2>Sélectionnez une conversation</h2><p>Les messages et les pièces jointes s’afficheront ici.</p></div>
+        <div class="thread-selected" data-thread hidden>
+            <header class="thread-head">
+                <button class="icon-button mobile-action" type="button" data-command="inbox-list" aria-label="Retour aux conversations"><i class="bi bi-chevron-left" aria-hidden="true"></i></button>
+                <span class="contact-avatar" data-thread-avatar>?</span>
+                <div class="thread-person"><h2 data-thread-name></h2><p data-thread-window></p></div>
+                <button class="btn btn-outline-secondary btn-sm" type="button" data-command="read" title="Marquer comme lu"><i class="bi bi-check2-all" aria-hidden="true"></i><span class="sr-label">Marquer comme lu</span></button>
+                <button class="icon-button info-action" type="button" data-command="inbox-info" aria-label="Ouvrir les informations du contact"><i class="bi bi-info-circle" aria-hidden="true"></i></button>
+            </header>
+            <div class="thread-scroll" data-thread-scroll>
+                <button class="btn btn-outline-secondary btn-sm older-button" type="button" data-command="older" hidden>Messages précédents</button>
+                <div class="thread-messages" data-messages aria-label="Historique des messages"></div>
+            </div>
+            <form class="composer" data-form="message" enctype="multipart/form-data">
+                <div class="composer-tools">
+                    <select class="form-select form-select-sm" name="type" aria-label="Type de message" data-message-kind><option value="text">Message texte</option><option value="template">Modèle approuvé</option><option value="media">Pièce jointe</option></select>
+                    <button class="btn btn-outline-secondary btn-sm" type="button" data-command="templates" hidden><i class="bi bi-card-list" aria-hidden="true"></i> Choisir un modèle</button>
+                </div>
+                <div class="form-stack" data-template-fields hidden>
+                    <div class="form-pair"><label>Nom du modèle<input name="template" class="form-control" maxlength="100" placeholder="nom_du_modele"></label><label>Langue<input name="language" maxlength="10" class="form-control" placeholder="fr"></label></div>
+                    <label>Valeurs du corps, une par ligne<textarea class="form-control" name="parameters" rows="2"></textarea></label>
+                    <label class="form-check" data-consent-field hidden><input class="form-check-input" type="checkbox" name="optInConfirmed"> Le destinataire a accepté de recevoir ce message.</label>
+                </div>
+                <label data-file-field hidden>Fichier<input type="file" class="form-control" name="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/3gpp,audio/*,.pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx"></label>
+                <div class="composer-entry"><textarea class="form-control" name="text" placeholder="Écrivez votre message…" aria-label="Contenu du message" rows="2" maxlength="4096"></textarea><button type="submit" class="btn btn-primary"><i class="bi bi-send" aria-hidden="true"></i> Envoyer</button></div>
+            </form>
+        </div>
+    </div>
+    <aside class="inbox-info" aria-label="Informations du contact">
+        <div class="info-heading"><button class="icon-button mobile-action" type="button" data-command="inbox-chat" aria-label="Retour à la conversation"><i class="bi bi-chevron-left" aria-hidden="true"></i></button><h2>Informations</h2></div>
+        <p class="muted" data-info-empty>Aucun contact sélectionné.</p>
+        <div data-info hidden>
+            <div class="contact-summary"><span class="contact-avatar large" data-info-avatar></span><div><strong data-info-name></strong><p data-info-phone></p></div></div>
+            <form data-form="assignment" class="form-stack">
+                <label>Collaborateur<select class="form-select" name="assignee" data-assignees><option value="">Non attribuée</option></select></label>
+                <label>Statut<select class="form-select" name="status"><option value="active">Active</option><option value="archived">Archivée</option></select></label>
+                <button class="btn btn-outline-secondary btn-sm align-self-start" type="submit">Enregistrer</button>
+            </form>
+            <div class="ai-setting"><span><i class="bi bi-stars" aria-hidden="true"></i> Agent IA <small>Indisponible</small></span><div class="form-check form-switch"><input class="form-check-input" type="checkbox" aria-label="Agent IA indisponible" disabled></div></div>
+            <section class="notes-section"><h3>Notes internes</h3><div class="note-list" data-notes></div>
+                <form data-form="note" class="form-stack"><label class="sr-label" for="note">Note interne</label><textarea class="form-control" id="note" name="body" rows="2" maxlength="4000" placeholder="Ajouter une note…" required></textarea><button class="btn btn-outline-secondary btn-sm align-self-start" type="submit">Ajouter</button></form>
+            </section>
+        </div>
+    </aside>
+</section>
+{% endblock %}
+

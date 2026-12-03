@@ -1,0 +1,10 @@
+[
+    "@hotwired\/stimulus",
+    "\/assets\/controllers\/workspace_controller.js",
+    "\/assets\/controllers\/login_controller.js",
+    "\/assets\/ui.js",
+    "\/assets\/dashboard.js",
+    "\/assets\/inbox.js",
+    "\/assets\/list-pages.js",
+    "\/assets\/settings.js"
+]

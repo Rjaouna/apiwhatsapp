@@ -1,0 +1,503 @@
+<?php
+
+namespace App\Tests;
+
+use App\Entity\User;
+use App\Message\ProcessWebhook;
+use App\Security\Accounts;
+use App\Dto\UserInput;
+use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
+use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
+use Symfony\Component\Messenger\Stamp\ReceivedStamp;
+use Symfony\Component\Messenger\Stamp\RedeliveryStamp;
+use Symfony\Component\Messenger\Transport\Receiver\ReceiverInterface;
+use Symfony\Component\Messenger\Worker;
+
+final class HopicApplicationTest extends WebTestCase
+{
+    private KernelBrowser $client;
+    private Connection $db;
+
+    protected function setUp(): void
+    {
+        $this->client = self::createClient();
+        $this->client->disableReboot();
+        $this->client->catchExceptions(false);
+        $this->db = self::getContainer()->get(Connection::class);
+        $dbName = $this->db->getDatabase();
+        if (!is_string($dbName) || !preg_match('/^[a-zA-Z0-9_]+_(qa|test)$/D', $dbName)) {
+            throw new \LogicException('Utilisez une base isolée dont le nom se termine par _qa ou _test.');
+        }
+        foreach (['messenger_messages', 'webhook_event', 'delivery_receipt', 'whats_app_contact', 'api_request_log', 'audit_log', 'application_setting', 'app_user'] as $table) {
+            $this->db->executeStatement('DELETE FROM '.$table);
+        }
+    }
+
+    public function testChallengeExactlyAndInvalidToken(): void
+    {
+        $url = '/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=verification-fictive-de-qa&hub.challenge=00123';
+        $this->client->request('GET', $url);
+        self::assertResponseIsSuccessful();
+        self::assertSame('00123', $this->client->getResponse()->getContent());
+        self::assertStringStartsWith('text/plain', $this->client->getResponse()->headers->get('Content-Type'));
+        $this->client->request('GET', str_replace('verification-fictive-de-qa', 'wrong', $url));
+        self::assertResponseStatusCodeSame(403);
+        self::assertSame('', $this->client->getResponse()->getContent());
+    }
+
+    public function testBareWebhookExplainsHowToRunAuthenticatedLocalCheck(): void
+    {
+        $this->client->request('GET', '/api/whatsapp/webhook');
+        self::assertResponseStatusCodeSame(403);
+        self::assertSelectorTextContains('h1', 'Webhook WhatsApp');
+        self::assertSelectorExists('a[href="/parametres/whatsapp"]');
+
+        $this->write('POST', '/api/settings/whatsapp/test-webhook', [], '');
+        self::assertResponseStatusCodeSame(401);
+        $csrf = $this->login();
+        $this->write('POST', '/api/settings/whatsapp/test-webhook', [], 'invalid');
+        self::assertResponseStatusCodeSame(403);
+        $this->write('POST', '/api/settings/whatsapp/test-webhook', [], $csrf);
+        self::assertResponseIsSuccessful();
+        self::assertStringContainsString('HTTP 200', $this->json()['message']);
+        self::assertStringNotContainsString('verification-fictive-de-qa', $this->client->getResponse()->getContent());
+    }
+
+    public function testRejectsInvalidSignatureInvalidJsonAndOtherPhone(): void
+    {
+        $json = $this->payload(['messages' => [$this->message('wamid.first')]]);
+        $this->client->request('POST', '/api/whatsapp/webhook', [], [], ['HTTP_X_HUB_SIGNATURE_256' => 'sha256=incorrect'], $json);
+        self::assertResponseStatusCodeSame(403);
+        $this->deliver('{not-json');
+        self::assertResponseStatusCodeSame(400);
+        $this->deliver($this->payload(['metadata' => ['phone_number_id' => '999'], 'messages' => [$this->message('wamid.ignore')]]));
+        self::assertResponseIsSuccessful();
+        self::assertSame(0, (int) $this->db->fetchOne('SELECT COUNT(*) FROM webhook_event'));
+    }
+
+    public function testDurableBatchDeduplicationAndRedactedDetail(): void
+    {
+        $json = $this->payload(['messages' => [
+            $this->message('wamid.a', time() - 3),
+            ['id' => 'wamid.b', 'from' => '33600000001', 'type' => 'image', 'image' => ['id' => '123456', 'caption' => 'photo privée'], 'timestamp' => (string) time()],
+        ], 'statuses' => [$this->deliveryStatus('wamid.out', 'delivered')]]);
+        $this->deliver($json);
+        self::assertResponseIsSuccessful();
+        $this->deliver($json);
+        self::assertResponseIsSuccessful();
+        self::assertSame(3, (int) $this->db->fetchOne('SELECT COUNT(*) FROM webhook_event'));
+        self::assertSame(3, (int) $this->db->fetchOne('SELECT COUNT(*) FROM messenger_messages'));
+        self::assertSame(0, (int) $this->db->fetchOne('SELECT COUNT(*) FROM whats_app_message'));
+        self::assertStringNotContainsString('Référence privée', $this->db->fetchOne('SELECT encrypted_payload FROM webhook_event ORDER BY id LIMIT 1'));
+
+        $this->drain();
+        self::assertSame(2, (int) $this->db->fetchOne('SELECT COUNT(*) FROM whats_app_message'));
+        self::assertSame(1, (int) $this->db->fetchOne('SELECT COUNT(*) FROM delivery_receipt'));
+        self::assertSame(2, (int) $this->db->fetchOne('SELECT unread FROM conversation'));
+        self::assertSame(3, (int) $this->db->fetchOne("SELECT COUNT(*) FROM webhook_event WHERE status = 'processed'"));
+
+        $this->login();
+        $id = $this->db->fetchOne('SELECT MIN(id) FROM webhook_event');
+        $this->client->request('GET', '/api/events/'.$id);
+        self::assertResponseIsSuccessful();
+        self::assertStringNotContainsString('Référence privée', $this->client->getResponse()->getContent());
+        self::assertSame('[masqué]', $this->json()['payload']['message']['text']['body']);
+        self::assertCount(1, $this->json()['history']);
+    }
+
+    public function testOutOfOrderCallbacksAreReconciledAndDoNotRegress(): void
+    {
+        $this->deliver($this->payload([
+            'messages' => [$this->message('wamid.latest', time() - 5), $this->message('wamid.older', time() - 200)],
+            'statuses' => [$this->deliveryStatus('wamid.remote', 'read'), $this->deliveryStatus('wamid.remote', 'sent'), $this->deliveryStatus('wamid.remote', 'failed')],
+        ]));
+        $this->drain();
+        $expectedLatest = $this->db->fetchOne("SELECT id FROM whats_app_message WHERE wa_id = 'wamid.latest'");
+        self::assertEquals($expectedLatest, $this->db->fetchOne('SELECT last_message FROM conversation'));
+
+        $calls = 0;
+        self::getContainer()->set('app.meta_http_client', new MockHttpClient(function (string $method, string $url, array $options) use (&$calls): MockResponse {
+            ++$calls;
+            self::assertSame('POST', $method);
+            self::assertSame('https://graph.facebook.com/v25.0/100/messages', $url);
+            $payload = json_decode($options['body'], true, 16, JSON_THROW_ON_ERROR);
+            self::assertSame('33600000001', $payload['to']);
+            self::assertSame('Bonjour', $payload['text']['body']);
+            self::assertSame('f548cb34-b239-45a8-a9af-5c91147a6c38', $payload['biz_opaque_callback_data']);
+
+            return new MockResponse('{"messages":[{"id":"wamid.remote"}]}');
+        }));
+        $csrf = $this->login();
+        $conversation = $this->db->fetchOne('SELECT id FROM conversation');
+        $body = ['key' => 'f548cb34-b239-45a8-a9af-5c91147a6c38', 'type' => 'text', 'text' => 'Bonjour'];
+        $this->write('POST', '/api/conversations/'.$conversation.'/messages', $body, $csrf);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame('read', $this->json()['status']);
+        $this->write('POST', '/api/conversations/'.$conversation.'/messages', $body, $csrf);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame(1, $calls);
+        self::assertSame(1, (int) $this->db->fetchOne("SELECT COUNT(*) FROM whats_app_message WHERE direction = 'outbound'"));
+        self::assertNotNull($this->db->fetchOne("SELECT read_at FROM whats_app_message WHERE wa_id = 'wamid.remote'"));
+    }
+
+    public function testUncertainSendAndRateLimitAreNotAutomaticallyRetried(): void
+    {
+        $this->deliver($this->payload(['messages' => [$this->message('wamid.one')]]));
+        $this->drain();
+        $calls = 0;
+        self::getContainer()->set('app.meta_http_client', new MockHttpClient(function () use (&$calls): MockResponse {
+            return ++$calls === 1
+                ? new MockResponse('{"error":{"code":2,"message":"secret payload"}}', ['http_code' => 503])
+                : new MockResponse('{"error":{"code":4}}', ['http_code' => 429, 'response_headers' => ['Retry-After: 20']]);
+        }));
+        $csrf = $this->login();
+        $path = '/api/conversations/'.$this->db->fetchOne('SELECT id FROM conversation').'/messages';
+        $first = ['key' => 'f548cb34-b239-45a8-a9af-5c91147a6c38', 'type' => 'text', 'text' => 'Essai'];
+        $this->write('POST', $path, $first, $csrf);
+        self::assertResponseStatusCodeSame(502);
+        self::assertStringNotContainsString('secret payload', $this->client->getResponse()->getContent());
+        $this->write('POST', $path, $first, $csrf);
+        self::assertSame('uncertain', $this->json()['status']);
+        $first['key'] = '8a90dc60-526d-48d3-9640-f5552c901370';
+        $this->write('POST', $path, $first, $csrf);
+        self::assertResponseStatusCodeSame(429);
+        self::assertSame('20', $this->client->getResponse()->headers->get('Retry-After'));
+        self::assertSame(2, $calls);
+    }
+
+    public function testCustomerWindowAndApprovedTemplate(): void
+    {
+        $this->deliver($this->payload(['messages' => [$this->message('wamid.old', time() - 90000)]]));
+        $this->drain();
+        $mock = new MockHttpClient([
+            new MockResponse('{"data":[{"name":"bonjour","language":"fr","status":"APPROVED","components":[{"type":"BODY","text":"Bonjour"}]}]}'),
+            new MockResponse('{"messages":[{"id":"wamid.template"}]}'),
+        ]);
+        self::getContainer()->set('app.meta_http_client', $mock);
+        $csrf = $this->login();
+        $path = '/api/conversations/'.$this->db->fetchOne('SELECT id FROM conversation').'/messages';
+        $body = ['key' => 'f548cb34-b239-45a8-a9af-5c91147a6c38', 'type' => 'text', 'text' => 'Essai'];
+        $this->write('POST', $path, $body, $csrf);
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame(0, $mock->getRequestsCount());
+        $template = ['key' => $body['key'], 'type' => 'template', 'template' => 'bonjour', 'language' => 'fr'];
+        $this->write('POST', $path, $template, $csrf);
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame(0, $mock->getRequestsCount());
+        $this->write('POST', $path, $template + ['optInConfirmed' => true], $csrf);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame('sent', $this->json()['status']);
+    }
+
+    public function testPermissionsCsrfAndPageVisibility(): void
+    {
+        $this->client->catchExceptions(true);
+        foreach (['/api/dashboard', '/api/conversations', '/api/contacts', '/api/events', '/api/logs', '/api/settings/whatsapp', '/api/conversations/media/1'] as $path) {
+            $this->client->request('GET', $path);
+            self::assertResponseStatusCodeSame(401, $path);
+        }
+        $this->client->request('GET', '/');
+        self::assertResponseRedirects('/connexion');
+        $this->client->request('GET', '/connexion');
+        self::assertResponseIsSuccessful();
+
+        $csrf = $this->login();
+        foreach (['/messagerie', '/contacts', '/evenements', '/journaux', '/parametres/whatsapp'] as $path) {
+            $this->client->request('GET', $path);
+            self::assertResponseIsSuccessful($path);
+        }
+        $this->client->request('GET', '/administration');
+        self::assertResponseStatusCodeSame(403);
+        $this->write('POST', '/api/events/export', [], $csrf);
+        self::assertResponseStatusCodeSame(403);
+        $this->write('POST', '/api/contacts', ['phone' => '+33600000001'], 'invalid-csrf');
+        self::assertResponseStatusCodeSame(403);
+        $this->write('POST', '/api/contacts', ['phone' => '+33600000001'], $csrf);
+        self::assertResponseStatusCodeSame(201);
+    }
+
+    public function testDashboardCountsAndUnknownIgnored(): void
+    {
+        $this->deliver($this->payload(['messages' => [$this->message('wamid.today')]]));
+        $this->deliver($this->payload(['template_name' => 'suivi'], 'message_template_status_update'));
+        $this->drain();
+        $this->login();
+        $this->client->request('GET', '/api/dashboard?period=week');
+        self::assertResponseIsSuccessful();
+        $data = $this->json();
+        self::assertEquals(1, $data['kpis']['inbound']);
+        self::assertEquals(2, $data['kpis']['events']);
+        self::assertEquals(1, $data['kpis']['processed']);
+        self::assertEquals(1, $data['kpis']['unread']);
+        self::assertEquals(1, $data['kpis']['active']);
+        self::assertCount(7, $data['daily']);
+        self::assertCount(24, $data['hourly']);
+        self::assertNull($data['kpis']['apiRate']);
+        self::assertSame('ignored', $this->db->fetchOne("SELECT status FROM webhook_event WHERE event_type LIKE 'field.%'"));
+    }
+
+    public function testAdministratorLifecycleAuditAndSecuredExport(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->client->request('GET', '/administration');
+        self::assertResponseIsSuccessful();
+        $this->write('POST', '/api/admin/users', [
+            'name' => '<Client>', 'email' => 'staff@example.test', 'role' => 'ROLE_AGENT', 'password' => 'mot-de-passe-de-test-seulement',
+        ], $csrf);
+        self::assertResponseStatusCodeSame(201);
+        $id = $this->json()['id'];
+        $this->write('PATCH', '/api/admin/users/'.$id, [
+            'name' => 'Agent Hopic', 'email' => 'staff@example.test', 'role' => 'ROLE_AGENT', 'active' => false,
+        ], $csrf);
+        self::assertResponseIsSuccessful();
+        $this->client->request('GET', '/api/logs?kind=audit');
+        self::assertResponseIsSuccessful();
+        self::assertContains('user.update', array_column($this->json()['rows'], 'action'));
+        $this->write('POST', '/api/events/export', [], $csrf);
+        self::assertResponseIsSuccessful();
+        self::assertStringStartsWith('text/csv', $this->client->getResponse()->headers->get('Content-Type'));
+    }
+
+    public function testLoginAndLogoutViaSubmittedForms(): void
+    {
+        self::getContainer()->get(Accounts::class)->save(null, new UserInput(
+            'Équipe Hopic', 'test-login@example.test', 'ROLE_ADMIN', 'mot-de-passe-de-test-seulement',
+        ), null);
+        $this->client->request('GET', '/connexion');
+        $token = $this->client->getCrawler()->filter('input[name=_csrf_token]')->attr('value');
+        $credentials = ['email' => 'test-login@example.test', '_csrf_token' => $token, 'password' => 'mot-de-passe-de-test-seulement'];
+        $this->client->request('POST', '/connexion', array_replace($credentials, ['password' => 'incorrect']), [], ['HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest']);
+        self::assertResponseStatusCodeSame(401);
+        $this->client->request('POST', '/connexion', $credentials, [], ['HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest']);
+        self::assertResponseIsSuccessful();
+        self::assertSame('/', $this->json()['redirect']);
+        self::assertIsString($this->db->fetchOne('SELECT last_login_at FROM app_user'));
+        $this->client->request('GET', '/');
+        self::assertResponseIsSuccessful();
+        $logout = $this->client->getCrawler()->filter('form[action="/deconnexion"] input[name=_csrf_token]')->attr('value');
+        $this->client->request('POST', '/deconnexion', ['_csrf_token' => $logout]);
+        self::assertResponseRedirects('/connexion');
+        $this->client->catchExceptions(true);
+        $this->client->request('GET', '/api/dashboard');
+        self::assertResponseStatusCodeSame(401);
+    }
+
+    public function testMediaProxyStreamsOnlyValidatedMetaResources(): void
+    {
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==', true);
+        $metadata = ['url' => 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=123', 'mime_type' => 'image/png',
+            'file_size' => strlen($png), 'sha256' => hash('sha256', $png)];
+        $mock = new MockHttpClient([
+            new MockResponse(json_encode($metadata, JSON_THROW_ON_ERROR)),
+            new MockResponse($png),
+            new MockResponse(json_encode(array_replace($metadata, ['url' => 'https://not-meta.invalid/media']), JSON_THROW_ON_ERROR)),
+        ]);
+        self::getContainer()->set('app.meta_http_client', $mock);
+        $this->deliver($this->payload(['messages' => [[
+            'id' => 'wamid.media', 'from' => '33600000001', 'type' => 'image', 'image' => ['id' => '123'],
+        ]]]));
+        $this->drain();
+        $this->login();
+        $mid = $this->db->fetchOne('SELECT id FROM whats_app_message');
+        $this->client->request('GET', '/api/conversations/media/'.$mid);
+        self::assertResponseIsSuccessful();
+        $response = $this->client->getResponse();
+        self::assertSame('image/png', $response->headers->get('Content-Type'));
+        ob_start();
+        $response->sendContent();
+        self::assertSame($png, ob_get_clean());
+        $this->client->catchExceptions(true);
+        $this->client->request('GET', '/api/conversations/media/'.$mid);
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame(3, $mock->getRequestsCount());
+    }
+
+    public function testWorkerFailureTransportAndAdminRetry(): void
+    {
+        $this->deliver($this->payload(['messages' => [$this->message('wamid.retry')]]));
+        $id = $this->db->fetchOne('SELECT id FROM webhook_event');
+        $saved = $this->db->fetchOne('SELECT encrypted_payload FROM webhook_event');
+        $this->db->update('webhook_event', ['encrypted_payload' => 'invalid'], ['id' => $id]);
+        $transport = self::getContainer()->get('messenger.transport.webhook');
+        foreach ($transport->get() as $envelope) {
+            $transport->send($envelope->with(new RedeliveryStamp(5)));
+            $transport->ack($envelope);
+        }
+        $dispatcher = self::getContainer()->get('event_dispatcher');
+        $worker = new Worker(['webhook' => $transport], self::getContainer()->get(MessageBusInterface::class), $dispatcher);
+        $stop = static fn () => $worker->stop();
+        $dispatcher->addListener(WorkerMessageFailedEvent::class, $stop, -200);
+        $worker->run(['sleep' => 1000]);
+        $dispatcher->removeListener(WorkerMessageFailedEvent::class, $stop);
+        self::assertSame('failed', $this->db->fetchOne('SELECT status FROM webhook_event'));
+        self::assertSame(1, (int) $this->db->fetchOne("SELECT COUNT(*) FROM messenger_messages WHERE queue_name = 'failed'"));
+        $this->db->update('webhook_event', ['encrypted_payload' => $saved], ['id' => $id]);
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->write('POST', '/api/events/'.$id.'/retry', [], $csrf);
+        self::assertResponseStatusCodeSame(202);
+        $this->drain();
+        self::assertSame('processed', $this->db->fetchOne('SELECT status FROM webhook_event'));
+        self::assertSame(2, (int) $this->db->fetchOne('SELECT COUNT(*) FROM webhook_attempt'));
+        self::assertSame(0, (int) $this->db->fetchOne('SELECT COUNT(*) FROM messenger_messages'));
+    }
+
+    public function testUploadAndReadUseTheOfficialMessagesEndpoint(): void
+    {
+        $urls = [];
+        self::getContainer()->set('app.meta_http_client', new MockHttpClient(function (string $method, string $url, array $options) use (&$urls): MockResponse {
+            $urls[] = $url;
+            self::assertSame('POST', $method);
+            if (str_ends_with($url, '/media')) {
+                return new MockResponse('{"id":"987654"}');
+            }
+            $content = json_decode($options['body'], true, 16, JSON_THROW_ON_ERROR);
+            if (isset($content['status'])) {
+                self::assertSame('read', $content['status']);
+                self::assertSame('wamid.with-window', $content['message_id']);
+
+                return new MockResponse('{"success":true}');
+            }
+            self::assertSame('document', $content['type']);
+            self::assertSame('987654', $content['document']['id']);
+
+            return new MockResponse('{"messages":[{"id":"wamid.file-sent"}]}');
+        }));
+        $this->deliver($this->payload(['messages' => [$this->message('wamid.with-window')]]));
+        $this->drain();
+        $csrf = $this->login();
+        $path = '/api/conversations/'.$this->db->fetchOne('SELECT id FROM conversation');
+        $this->write('POST', $path.'/read', ['through' => (int) $this->db->fetchOne('SELECT id FROM whats_app_message')], $csrf);
+        self::assertResponseIsSuccessful();
+        self::assertSame(0, (int) $this->db->fetchOne('SELECT unread FROM conversation'));
+        $file = tempnam(sys_get_temp_dir(), 'hopic-');
+        try {
+            file_put_contents($file, "Hopic document integration test.\n");
+            $this->client->request('POST', $path.'/messages', [
+                'key' => 'f548cb34-b239-45a8-a9af-5c91147a6c38', 'type' => 'media',
+            ], ['file' => new UploadedFile($file, 'notice.txt', 'text/plain', UPLOAD_ERR_OK, true)], [
+                'CONTENT_TYPE' => 'multipart/form-data', 'HTTP_X_CSRF_TOKEN' => $csrf,
+            ]);
+            self::assertResponseStatusCodeSame(201);
+            self::assertSame('sent', $this->json()['status']);
+        } finally {
+            unlink($file);
+        }
+        self::assertSame([
+            'https://graph.facebook.com/v25.0/100/messages',
+            'https://graph.facebook.com/v25.0/100/media',
+            'https://graph.facebook.com/v25.0/100/messages',
+        ], $urls);
+    }
+
+    public function testContactErasureRemovesRelatedMessagesEventsAndJobs(): void
+    {
+        $this->deliver($this->payload(['messages' => [$this->message('wamid.erase-processed')]]));
+        $this->drain();
+        $this->deliver($this->payload(['messages' => [$this->message('wamid.erase-pending')]]));
+        $csrf = $this->login('ROLE_ADMIN');
+        $contact = $this->db->fetchOne('SELECT id FROM whats_app_contact');
+        $this->client->jsonRequest('DELETE', '/api/contacts/'.$contact, [], ['HTTP_X_CSRF_TOKEN' => $csrf]);
+        self::assertResponseIsSuccessful();
+        foreach (['whats_app_contact', 'conversation', 'whats_app_message', 'webhook_event', 'webhook_attempt', 'messenger_messages'] as $table) {
+            self::assertSame(0, (int) $this->db->fetchOne('SELECT COUNT(*) FROM '.$table), $table);
+        }
+        self::assertSame(1, (int) $this->db->fetchOne("SELECT COUNT(*) FROM audit_log WHERE action = 'contact.erase'"));
+    }
+
+    public function testRetentionPurgesExpiredDataWithoutDiscardingNewEvents(): void
+    {
+        $this->deliver($this->payload(['messages' => [$this->message('wamid.expired', time() - 150 * 86400)]]));
+        $this->drain();
+        $old = gmdate('Y-m-d H:i:s', time() - 150 * 86400);
+        $this->db->update('webhook_event', ['received_at' => $old], ['external_id' => 'wamid.expired']);
+        $this->db->update('whats_app_contact', ['created_at' => $old], ['wa_id' => '33600000001']);
+        $this->deliver($this->payload(['messages' => [$this->message('wamid.new')]]));
+        $console = new Application(self::$kernel);
+        $run = new CommandTester($console->find('app:data:purge'));
+        $run->execute([]);
+        $run->assertCommandIsSuccessful();
+        self::assertSame(['wamid.new'], $this->db->fetchFirstColumn('SELECT external_id FROM webhook_event'));
+        self::assertSame(0, (int) $this->db->fetchOne('SELECT COUNT(*) FROM whats_app_message'));
+        self::assertSame(1, (int) $this->db->fetchOne("SELECT COUNT(*) FROM messenger_messages WHERE queue_name = 'webhook'"));
+        $this->drain();
+        self::assertSame('wamid.new', $this->db->fetchOne('SELECT wa_id FROM whats_app_message'));
+    }
+
+    private function login(string $role = 'ROLE_AGENT'): string
+    {
+        $email = $role === 'ROLE_ADMIN' ? 'admin@example.test' : 'agent@example.test';
+        $id = self::getContainer()->get(Accounts::class)->save(null, new UserInput('Équipe QA', $email, $role, 'mot-de-passe-de-test-seulement'), null);
+        $user = self::getContainer()->get(EntityManagerInterface::class)->find(User::class, $id);
+        $this->client->loginUser($user);
+        $this->client->request('GET', '/');
+        self::assertResponseIsSuccessful();
+
+        return $this->client->getCrawler()->filter('meta[name=csrf-token]')->attr('content');
+    }
+
+    private function payload(array $value, string $field = 'messages'): string
+    {
+        return json_encode(['object' => 'whatsapp_business_account', 'entry' => [['id' => '200', 'changes' => [[
+            'field' => $field, 'value' => $value + ['metadata' => ['phone_number_id' => '100'], 'contacts' => [['wa_id' => '33600000001', 'profile' => ['name' => 'Contact QA']]]],
+        ]]]]], JSON_THROW_ON_ERROR);
+    }
+
+    private function message(string $id, ?int $at = null): array
+    {
+        return ['id' => $id, 'from' => '33600000001', 'timestamp' => (string) ($at ?? time()), 'type' => 'text', 'text' => ['body' => 'Référence privée']];
+    }
+
+    private function deliveryStatus(string $id, string $state): array
+    {
+        return ['id' => $id, 'status' => $state, 'timestamp' => (string) time(), 'recipient_id' => '33600000001'];
+    }
+
+    private function deliver(string $body): void
+    {
+        $this->client->request('POST', '/api/whatsapp/webhook', [], [], [
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $body, 'secret-fictif-de-qa'),
+            'CONTENT_TYPE' => 'application/json',
+        ], $body);
+    }
+
+    private function drain(): void
+    {
+        /** @var ReceiverInterface $transport */
+        $transport = self::getContainer()->get('messenger.transport.webhook');
+        $bus = self::getContainer()->get(MessageBusInterface::class);
+        for ($count = 0; $count < 100; ++$count) {
+            $found = false;
+            foreach ($transport->get() as $envelope) {
+                $found = true;
+                self::assertInstanceOf(ProcessWebhook::class, $envelope->getMessage());
+                $bus->dispatch($envelope->with(new ReceivedStamp('webhook')));
+                $transport->ack($envelope);
+            }
+            if (!$found) {
+                return;
+            }
+        }
+        self::fail('La file de test ne se vide pas.');
+    }
+
+    private function write(string $method, string $url, array $data, string $csrf): void
+    {
+        $this->client->catchExceptions(true);
+        $this->client->jsonRequest($method, $url, $data, ['HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest', 'HTTP_X_CSRF_TOKEN' => $csrf]);
+    }
+
+    private function json(): array
+    {
+        return json_decode($this->client->getResponse()->getContent(), true, 64, JSON_THROW_ON_ERROR);
+    }
+}
+

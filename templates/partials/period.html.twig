@@ -1,0 +1,12 @@
+<label class="sr-label" for="period">Période</label>
+<select id="period" name="period" class="form-select period-select">
+    {% if all is defined and all %}<option value="all">Toutes les dates</option>{% endif %}
+    <option value="today">Aujourd’hui</option><option value="yesterday">Hier</option>
+    <option value="week">7 derniers jours</option><option value="monthrolling">30 derniers jours</option>
+    <option value="month">Ce mois</option><option value="custom">Période personnalisée</option>
+</select>
+<div class="custom-period" data-custom-period hidden>
+    <label>Du <input class="form-control" type="date" name="from" aria-label="Date de début"></label>
+    <label>Au <input class="form-control" type="date" name="to" aria-label="Date de fin"></label>
+</div>
+

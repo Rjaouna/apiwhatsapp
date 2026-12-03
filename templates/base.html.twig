@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Hopic Assistant{% endblock %}</title>
+    <link rel="icon" type="image/svg+xml" href="{{ asset('brand.svg') }}">
+    <link rel="stylesheet" href="{{ asset('vendor/bootstrap/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ asset('vendor/icons/bootstrap-icons.min.css') }}">
+    <link rel="stylesheet" href="{{ asset('styles/app.css') }}">
+    {% if app.user %}<meta name="csrf-token" content="{{ csrf_token('ajax') }}">{% endif %}
+    <script defer src="{{ asset('vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
+    {% block chart_script %}{% endblock %}
+    {{ importmap('app', {nonce: app.request.attributes.get('_csp_nonce')}) }}
+</head>
+<body data-timezone="{{ app_timezone }}">
+{% block shell %}
+{% set route = app.request.attributes.get('_route') %}
+{% set admin = is_granted('ROLE_ADMIN') %}
+<div class="app-shell" data-controller="workspace" data-page="{{ route }}" data-admin="{{ admin ? 'true' : 'false' }}">
+    <a class="skip-link" href="#main">Aller au contenu</a>
+    <aside class="sidebar" id="sidebar" aria-label="Menu principal">
+        <a class="brand" href="{{ path('app_dashboard') }}"><span class="brand-symbol"><i class="bi bi-chat-dots-fill" aria-hidden="true"></i></span><span class="sidebar-label"><strong>Hopic</strong><small>WhatsApp Business</small></span></a>
+        <div class="sidebar-body">
+            {% set nav = {
+                'Espace de travail': {
+                    'app_dashboard': ['Vue d’ensemble', 'grid-1x2'],
+                    'app_inbox': ['Messagerie', 'chat-left-text'],
+                    'app_contacts': ['Contacts', 'people']
+                },
+                'Supervision': {
+                    'app_events': ['Événements', 'activity'],
+                    'app_logs': ['Journaux', 'journal-text'],
+                    'app_settings': ['Paramètres WhatsApp', 'gear']
+                }
+            } %}
+            {% for section, links in nav %}
+                <div class="nav-group"><p class="nav-caption sidebar-label">{{ section }}</p>
+                {% for name, item in links %}
+                    <a class="nav-item {{ route == name ? 'active' : '' }}" href="{{ path(name) }}" title="{{ item[0] }}"{% if route == name %} aria-current="page"{% endif %}><i class="bi bi-{{ item[1] }}" aria-hidden="true"></i><span class="sidebar-label">{{ item[0] }}</span></a>
+                {% endfor %}
+                {% if section == 'Supervision' and admin %}
+                    <a class="nav-item {{ route == 'app_admin' ? 'active' : '' }}" href="{{ path('app_admin') }}" title="Administration"{% if route == 'app_admin' %} aria-current="page"{% endif %}><i class="bi bi-shield-lock" aria-hidden="true"></i><span class="sidebar-label">Administration</span></a>
+                {% endif %}
+                </div>
+            {% endfor %}
+        </div>
+        <div class="sidebar-foot">
+            <span class="profile-avatar">{{ app.user.name|slice(0, 1)|upper }}</span>
+            <span class="sidebar-label profile-name"><strong>{{ app.user.name }}</strong><small>{{ admin ? 'Administrateur' : 'Collaborateur' }}</small></span>
+            <form action="{{ path('app_logout') }}" method="post" data-action="submit->workspace#logout">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token('logout') }}">
+                <button class="logout-button" aria-label="Déconnexion" title="Déconnexion"><i class="bi bi-box-arrow-right" aria-hidden="true"></i></button>
+            </form>
+        </div>
+    </aside>
+    <button class="nav-backdrop" type="button" aria-label="Fermer le menu" data-action="workspace#toggleSidebar" hidden></button>
+    <div class="workspace">
+        <header class="topbar">
+            <button type="button" class="icon-button sidebar-toggle" aria-label="Afficher ou réduire le menu" aria-controls="sidebar" aria-expanded="true" data-action="workspace#toggleSidebar"><i class="bi bi-layout-sidebar-inset" aria-hidden="true"></i></button>
+            <nav class="crumbs" aria-label="Fil d’Ariane"><a href="{{ path('app_dashboard') }}">Espace Hopic</a><i class="bi bi-chevron-right" aria-hidden="true"></i><span aria-current="page">{% block breadcrumb %}Vue d’ensemble{% endblock %}</span></nav>
+            <div class="topbar-channel"><i class="bi bi-whatsapp" aria-hidden="true"></i><span>WhatsApp Cloud API</span></div>
+        </header>
+        <main class="page-content" id="main">
+            <div class="alert alert-danger" role="alert" data-page-error hidden></div>
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+    {% include 'partials/overlays.html.twig' %}
+</div>
+{% endblock %}
+</body>
+</html>
+

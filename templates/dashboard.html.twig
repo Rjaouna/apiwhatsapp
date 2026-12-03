@@ -1,0 +1,59 @@
+{% extends 'base.html.twig' %}
+{% block title %}Vue d’ensemble · Hopic{% endblock %}
+{% block chart_script %}<script defer src="{{ asset('vendor/chart.js') }}"></script>{% endblock %}
+{% block content %}
+<div class="page-heading heading-with-controls">
+    <div><h1>Vue d’ensemble</h1><p>Suivez l’activité de votre compte WhatsApp Business.</p></div>
+    <form class="filter-form" data-filters>{% include 'partials/period.html.twig' %}<button type="button" class="btn btn-outline-secondary" data-command="refresh" title="Actualiser"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span class="sr-label">Actualiser</span></button></form>
+</div>
+<section class="metric-grid" aria-label="Indicateurs de messagerie">
+{% set metrics = {
+    inbound: ['Messages reçus', 'arrow-down-left', 'blue'],
+    outbound: ['Messages envoyés', 'arrow-up-right', 'green'],
+    active: ['Conversations actives', 'chat-left-text', 'violet'],
+    contacts: ['Nouveaux contacts', 'person-plus', 'slate']
+} %}
+{% for key, metric in metrics %}
+    <article class="panel metric"><div class="metric-head"><span class="metric-icon tone-{{ metric[2] }}"><i class="bi bi-{{ metric[1] }}" aria-hidden="true"></i></span></div><p>{{ metric[0] }}</p><strong data-kpi="{{ key }}" class="skeleton-value">—</strong></article>
+{% endfor %}
+</section>
+<div class="dashboard-main">
+    <section class="panel chart-panel main-chart">
+        <div class="panel-heading"><div><h2>Activité des messages</h2><p data-chart-range>Messages reçus et envoyés</p></div>
+        <div class="segmented" aria-label="Regroupement"><button type="button" class="selected" data-command="chart-day" aria-pressed="true">Par jour</button><button type="button" data-command="chart-hour" aria-pressed="false">Par heure</button></div></div>
+        <div class="chart-body"><canvas data-chart="activity" role="img" aria-label="Graphique des messages reçus et envoyés"></canvas></div>
+        <div class="chart-key"><span><i class="key-blue"></i>Reçus</span><span><i class="key-green"></i>Envoyés</span><span class="chart-empty" data-chart-empty hidden>Aucun message sur cette période</span></div>
+    </section>
+    <section class="panel technical-panel">
+        <div class="panel-heading"><div><h2>Supervision technique</h2><p>Dernières observations</p></div><span class="metric-icon tone-slate"><i class="bi bi-broadcast-pin" aria-hidden="true"></i></span></div>
+        <dl class="health-list">
+            <div><dt>Configuration WhatsApp</dt><dd data-health="configuration">—</dd></div>
+            <div><dt>Dernier webhook</dt><dd data-health="lastWebhook">—</dd></div>
+            <div><dt>Dernier appel API réussi</dt><dd data-health="lastSuccess">—</dd></div>
+            <div><dt>Dernière activité du worker</dt><dd data-health="lastWorkerActivity">—</dd></div>
+            <div><dt>File de traitement</dt><dd data-health="queue">—</dd></div>
+            <div><dt>Dernière erreur API</dt><dd data-health="lastError">—</dd></div>
+        </dl>
+        <a class="card-link" href="{{ path('app_settings') }}">Voir la configuration <i class="bi bi-chevron-right" aria-hidden="true"></i></a>
+    </section>
+</div>
+<section class="metric-grid metric-grid-secondary" aria-label="Indicateurs de supervision">
+{% set secondary = {
+    unread: 'Messages non lus', events: 'Événements reçus', processed: 'Événements traités', waiting: 'Événements en attente',
+    failed: 'Événements en erreur', apiRate: 'Réussite des appels API', processing: 'Traitement moyen', response: 'Réponse client moyenne'
+} %}
+{% for key, label in secondary %}
+    <article class="panel small-metric"><p>{{ label }}</p><strong data-kpi="{{ key }}" class="skeleton-value">—</strong></article>
+{% endfor %}
+</section>
+<section class="panel recent-panel">
+    <div class="panel-heading"><div><h2>Derniers événements</h2><p>Flux WhatsApp récent</p></div><a class="btn btn-outline-secondary btn-sm" href="{{ path('app_events') }}">Tous les événements</a></div>
+    <div class="table-responsive"><table class="table app-table"><thead><tr><th>Événement</th><th>Direction</th><th>Date</th><th>Statut</th><th>Traitement</th></tr></thead><tbody data-recent><tr><td colspan="5"><div class="skeleton-line"></div></td></tr></tbody></table></div>
+</section>
+<div class="secondary-charts">
+{% for key, label in {deliveries: 'Statuts de livraison', messageTypes: 'Types de messages', apiErrors: 'Erreurs de l’API', eventTypes: 'Types d’événements'} %}
+    <section class="panel chart-panel"><div class="panel-heading"><h2>{{ label }}</h2></div><div class="chart-body chart-small"><canvas data-chart="{{ key }}" role="img" aria-label="{{ label }}"></canvas><p class="chart-overlay" data-chart-note="{{ key }}" hidden>Aucune donnée sur cette période</p></div></section>
+{% endfor %}
+</div>
+{% endblock %}
+

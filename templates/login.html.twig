@@ -1,0 +1,21 @@
+{% extends 'base.html.twig' %}
+{% block title %}Connexion · Hopic{% endblock %}
+{% block shell %}
+<main class="login-layout" data-controller="login">
+    <div class="login-side">
+        <div class="brand"><span class="brand-symbol"><i class="bi bi-chat-dots-fill" aria-hidden="true"></i></span><span><strong>Hopic</strong><small>WhatsApp Business</small></span></div>
+        <div class="login-side-copy"><span class="login-channel"><i class="bi bi-whatsapp" aria-hidden="true"></i></span><p>Votre espace de travail<br>WhatsApp Business.</p></div>
+    </div>
+    <div class="login-form-area">
+        <form method="post" action="{{ path('app_login') }}" class="panel login-form" data-action="submit->login#submit">
+            <h1>Connexion</h1><p class="muted">Identifiez-vous pour accéder à Hopic.</p>
+            <div class="alert alert-danger" role="alert" data-login-error {% if not failed %}hidden{% endif %}>Connexion refusée. Vérifiez vos identifiants ou réessayez plus tard.</div>
+            <label for="email" class="form-label">Adresse e-mail</label><input id="email" type="email" name="email" value="{{ last }}" class="form-control" autocomplete="username" required maxlength="190">
+            <label for="password" class="form-label mt-3">Mot de passe</label><input id="password" type="password" name="password" class="form-control" autocomplete="current-password" required>
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token('authenticate') }}">
+            <button class="btn btn-primary w-100 mt-4" type="submit">Se connecter</button>
+        </form>
+    </div>
+</main>
+{% endblock %}
+

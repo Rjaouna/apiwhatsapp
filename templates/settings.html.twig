@@ -1,0 +1,61 @@
+{% extends 'base.html.twig' %}
+{% block title %}Paramètres WhatsApp · Hopic{% endblock %}
+{% block breadcrumb %}Paramètres WhatsApp{% endblock %}
+{% block content %}
+<div class="page-heading heading-with-controls"><div><h1>Paramètres WhatsApp</h1><p>Configurez le numéro, le webhook et les tests de connexion.</p></div><button type="button" class="btn btn-outline-secondary" data-command="configuration"><i class="bi bi-check2-square" aria-hidden="true"></i> Vérifier la configuration</button></div>
+<div class="settings-grid">
+    <section class="panel settings-panel">
+        <div class="panel-heading"><div><h2>Connexion Meta</h2><p>Identifiants et vérification de l’API</p></div><span class="metric-icon tone-green"><i class="bi bi-whatsapp" aria-hidden="true"></i></span></div>
+        <ul class="settings-problems" data-api-problems hidden></ul>
+        <dl class="health-list">
+            <div><dt>Version Graph API</dt><dd data-setting="version">—</dd></div>
+            <div><dt>ID du numéro</dt><dd data-setting="phoneId">—</dd></div>
+            <div><dt>ID du compte WhatsApp Business</dt><dd data-setting="businessId">—</dd></div>
+            <div><dt>Dernier test API</dt><dd data-setting="lastTest">—</dd></div>
+            <div><dt>Dernier événement</dt><dd data-setting="lastEvent">—</dd></div>
+        </dl>
+        {% if is_granted('ROLE_ADMIN') %}<div class="panel-actions"><button class="btn btn-primary" type="button" data-command="test-api"><i class="bi bi-plug" aria-hidden="true"></i> Tester la connexion</button></div>{% endif %}
+    </section>
+    <section class="panel settings-panel">
+        <div class="panel-heading"><div><h2>Assistant webhook</h2><p>Configuration du rappel dans Meta Developers</p></div><span class="metric-icon tone-blue"><i class="bi bi-link-45deg" aria-hidden="true"></i></span></div>
+        <ul class="settings-problems" data-webhook-problems hidden></ul>
+        <div class="panel-content">
+            <label class="form-label" for="callback" data-callback-label>URL publique du webhook</label>
+            <div class="input-group"><input class="form-control" id="callback" data-callback readonly><button type="button" class="btn btn-outline-secondary" data-command="copy-url"><i class="bi bi-copy" aria-hidden="true"></i> Copier</button></div>
+            <p class="muted small mt-2" data-local-callback hidden>Meta doit pouvoir joindre une URL HTTPS publique. Vous pouvez vérifier cette adresse avec le test local ci-dessous.</p>
+            <div class="mt-3">
+                <button type="button" class="btn btn-outline-secondary" data-command="test-webhook"><i class="bi bi-check2-circle" aria-hidden="true"></i> Tester le webhook local</button>
+                <p class="small mt-2" data-webhook-test role="status" hidden></p>
+            </div>
+            <ol class="setup-steps">
+                <li>Dans Meta Developers, ouvrez votre application puis <strong>WhatsApp → Configuration</strong>.</li>
+                <li>Dans les réglages du webhook, collez l’URL. Saisissez la même valeur que la variable serveur <code>WHATSAPP_VERIFY_TOKEN</code> dans le champ de vérification.</li>
+                <li>Sélectionnez <strong>Vérifier et enregistrer</strong>, abonnez-vous au champ <code>messages</code> et vérifiez l’abonnement de l’application au compte WhatsApp Business.</li>
+                <li>Envoyez un message au numéro de test, puis ouvrez <a href="{{ path('app_events') }}">Événements</a> pour suivre sa réception.</li>
+            </ol>
+        </div>
+    </section>
+    {% if is_granted('ROLE_ADMIN') %}
+    <section class="panel settings-panel">
+        <div class="panel-heading"><div><h2>Message de test</h2><p>Destinataire autorisé et modèle approuvé</p></div><span class="metric-icon tone-slate"><i class="bi bi-send" aria-hidden="true"></i></span></div>
+        <form class="panel-content form-stack" data-form="test-message">
+            <label>Numéro de test<input class="form-control" type="tel" name="recipient" placeholder="+33…" maxlength="32" required></label>
+            <div class="form-pair"><label>Nom du modèle<input class="form-control" name="template" placeholder="hello_world" maxlength="100" required></label><label>Langue<input class="form-control" name="language" placeholder="en_US" maxlength="10" required></label></div>
+            <button type="button" class="btn btn-outline-secondary btn-sm align-self-start" data-command="templates">Choisir un modèle</button>
+            <label>Valeurs du corps, une par ligne<textarea class="form-control" name="parameters" rows="2"></textarea></label>
+            <label class="form-check"><input class="form-check-input" type="checkbox" name="optInConfirmed" required> Le destinataire a accepté de recevoir ce test.</label>
+            <button type="submit" class="btn btn-primary align-self-start">Envoyer le test</button>
+        </form>
+    </section>
+    <section class="panel settings-panel">
+        <div class="panel-heading"><div><h2>Actualisation des événements</h2><p>Fréquence appliquée au tableau de bord et à la liste</p></div><span class="metric-icon tone-slate"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i></span></div>
+        <form class="panel-content form-stack" data-form="refresh-setting"><label>Actualisation automatique<select class="form-select" name="seconds" data-refresh-setting><option value="0">Désactivée</option><option value="10">10 secondes</option><option value="15">15 secondes</option><option value="30">30 secondes</option><option value="60">60 secondes</option></select></label><button class="btn btn-primary align-self-start" type="submit">Enregistrer</button></form>
+    </section>
+    {% endif %}
+</div>
+<section class="panel">
+    <div class="panel-heading"><div><h2>Dernières erreurs de connexion</h2><p>Statut HTTP et identifiant de corrélation</p></div><a class="btn btn-outline-secondary btn-sm" href="{{ path('app_logs') }}">Ouvrir les journaux</a></div>
+    <div class="table-responsive"><table class="table app-table"><thead><tr><th>Date</th><th>Endpoint</th><th>Code HTTP</th><th>Corrélation</th></tr></thead><tbody data-setting-errors><tr><td colspan="4"><div class="skeleton-line"></div></td></tr></tbody></table></div>
+</section>
+{% endblock %}
+

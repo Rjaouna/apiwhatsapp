@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="tests/bootstrap.php" colors="true" cacheDirectory=".phpunit.cache" failOnWarning="true" failOnRisky="true">
+    <php>
+        <env name="APP_ENV" value="test" force="true"/>
+        <env name="APP_SECRET" value="configuration-de-test-uniquement" force="true"/>
+        <env name="WHATSAPP_ACCESS_TOKEN" value="jeton-fictif-qa" force="true"/>
+        <env name="WHATSAPP_APP_SECRET" value="secret-fictif-de-qa" force="true"/>
+        <env name="WHATSAPP_VERIFY_TOKEN" value="verification-fictive-de-qa" force="true"/>
+        <env name="WHATSAPP_PHONE_NUMBER_ID" value="100" force="true"/>
+        <env name="WHATSAPP_BUSINESS_ACCOUNT_ID" value="200" force="true"/>
+        <env name="WHATSAPP_TEST_RECIPIENTS" value="33600000001" force="true"/>
+        <env name="WEBHOOK_DATA_KEY" value="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" force="true"/>
+    </php>
+    <testsuites><testsuite name="Hopic"><directory>tests</directory></testsuite></testsuites>
+</phpunit>
+

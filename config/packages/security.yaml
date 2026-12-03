@@ -1,0 +1,31 @@
+security:
+    password_hashers:
+        App\Entity\User:
+            algorithm: argon2id
+            migrate_from: ['auto']
+    role_hierarchy:
+        ROLE_ADMIN: ROLE_AGENT
+    providers:
+        accounts:
+            entity: { class: App\Entity\User, property: email }
+    firewalls:
+        webhook:
+            pattern: '^/api/whatsapp/webhook$'
+            security: false
+        main:
+            lazy: true
+            provider: accounts
+            user_checker: App\Security\AccountChecker
+            custom_authenticator: App\Security\LoginAuthenticator
+            entry_point: App\Security\LoginAuthenticator
+            login_throttling: { max_attempts: 5, interval: '5 minutes' }
+            logout:
+                path: app_logout
+                target: app_login
+                enable_csrf: true
+    access_control:
+        - { path: '^/api/whatsapp/webhook$', roles: PUBLIC_ACCESS }
+        - { path: '^/connexion$', roles: PUBLIC_ACCESS }
+        - { path: '^/(administration|api/admin)(/|$)', roles: ROLE_ADMIN }
+        - { path: '^/', roles: ROLE_AGENT }
+

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Webhook WhatsApp · Hopic</title>
+    <link rel="icon" type="image/svg+xml" href="{{ asset('brand.svg') }}">
+    <link rel="stylesheet" href="{{ asset('vendor/bootstrap/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ asset('styles/app.css') }}">
+</head>
+<body>
+    <main class="login-form-area min-vh-100">
+        <section class="panel login-form" aria-labelledby="webhook-title">
+            <h1 id="webhook-title">Webhook WhatsApp</h1>
+            <p class="muted">Cette adresse reçoit les demandes de vérification et les notifications de Meta. Une ouverture directe dans le navigateur reçoit un code HTTP 403, car elle ne contient pas les paramètres de vérification.</p>
+            <p>Pour vérifier cette route sur votre ordinateur, ouvrez les paramètres WhatsApp dans Hopic et cliquez sur <strong>Tester le webhook local</strong>.</p>
+            <a class="btn btn-primary" href="{{ path('app_settings') }}">Ouvrir les paramètres WhatsApp</a>
+        </section>
+    </main>
+</body>
+</html>

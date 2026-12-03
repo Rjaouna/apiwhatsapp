@@ -1,0 +1,29 @@
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+        bind:
+            $publicUrl: '%env(APP_PUBLIC_URL)%'
+            $timezone: '%env(APP_TIMEZONE)%'
+    App\:
+        resource: '../src/'
+        exclude: '../src/{Entity,Dto,Message,Integration,Kernel.php}'
+    App\WhatsApp\WhatsAppConfig:
+        arguments:
+            $version: '%env(WHATSAPP_API_VERSION)%'
+            $accessToken: '%env(WHATSAPP_ACCESS_TOKEN)%'
+            $phoneId: '%env(WHATSAPP_PHONE_NUMBER_ID)%'
+            $businessId: '%env(WHATSAPP_BUSINESS_ACCOUNT_ID)%'
+            $verifyToken: '%env(WHATSAPP_VERIFY_TOKEN)%'
+            $appSecret: '%env(WHATSAPP_APP_SECRET)%'
+            $testRecipients: '%env(WHATSAPP_TEST_RECIPIENTS)%'
+    App\Webhook\PayloadCipher:
+        arguments:
+            $encodedKey: '%env(WEBHOOK_DATA_KEY)%'
+    App\Command\RetentionCommand:
+        arguments:
+            $retentionDays: '%env(int:DATA_RETENTION_DAYS)%'
+    app.meta_http_client:
+        class: Symfony\Contracts\HttpClient\HttpClientInterface
+        factory: ['Symfony\Component\HttpClient\HttpClient', 'create']
+

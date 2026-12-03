@@ -1,0 +1,50 @@
+framework:
+    secret: '%env(APP_SECRET)%'
+    trusted_proxies: '%env(TRUSTED_PROXIES)%'
+    trusted_headers: ['x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-port']
+    csrf_protection: true
+    session:
+        cookie_secure: auto
+        cookie_httponly: true
+        cookie_samesite: lax
+    http_client: true
+    validation: { enabled: true }
+    asset_mapper:
+        paths:
+            - assets/
+    rate_limiter:
+        write:
+            policy: sliding_window
+            limit: 30
+            interval: '1 minute'
+        upload:
+            policy: sliding_window
+            limit: 8
+            interval: '1 minute'
+        meta_read:
+            policy: sliding_window
+            limit: 60
+            interval: '1 minute'
+        verify:
+            policy: sliding_window
+            limit: 60
+            interval: '1 minute'
+    messenger:
+        failure_transport: failed
+        transports:
+            webhook:
+                dsn: 'doctrine://default'
+                options: { queue_name: webhook, auto_setup: false, redeliver_timeout: 120 }
+                serializer: App\Webhook\WebhookJobSerializer
+                retry_strategy: { max_retries: 5, delay: 1000, multiplier: 2, max_delay: 60000 }
+            failed:
+                dsn: 'doctrine://default'
+                options: { queue_name: failed, auto_setup: false }
+                serializer: App\Webhook\WebhookJobSerializer
+        routing:
+            App\Message\ProcessWebhook: webhook
+when@test:
+    framework:
+        test: true
+        session: { storage_factory_id: session.storage.factory.mock_file }
+

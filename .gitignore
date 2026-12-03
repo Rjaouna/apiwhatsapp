@@ -1,0 +1,11 @@
+/.env.local
+/.env.local.php
+/.env.*.local
+/.phpunit.cache/
+/.phpunit.result.cache
+/var/
+/vendor/
+/node_modules/
+/assets/vendor/
+
+
