@@ -12,6 +12,7 @@ final readonly class CsvStock implements StockCatalog, StockSynchronizer
 {
     private const SOURCE = 'stock.path';
     private const IMPORT = 'stock.import';
+    private const DETAIL_FIELDS = ['cross_reference', 'oem', 'web_code', 'vehicle', 'vehicle_years', 'family'];
 
     public function __construct(private Connection $db, private OperationsRepository $operations) {}
 
@@ -100,14 +101,17 @@ final readonly class CsvStock implements StockCatalog, StockSynchronizer
         }
 
         $exact = implode(',', array_fill(0, count($terms), '?'));
-        $clause = "CASE WHEN CONCAT_WS(' ', reference, brand, label) LIKE ? ESCAPE '!' THEN 1 ELSE 0 END";
+        $clause = "CASE WHEN CONCAT_WS(' ', reference, brand, label, cross_reference, oem, web_code, vehicle, vehicle_years, family)
+                         LIKE ? ESCAPE '!' THEN 1 ELSE 0 END";
         $score = implode(' + ', array_fill(0, count($terms), $clause));
 
         return $this->db->fetchAllAssociative(
             "SELECT reference, brand, label, price_minor AS priceMinor, currency, quantity,
-                    CASE WHEN reference IN ($exact) THEN 100 ELSE 0 END + $score AS relevance
+                    cross_reference AS crossReference, oem, web_code AS webCode, vehicle, vehicle_years AS vehicleYears, family,
+                    CASE WHEN reference IN ($exact) OR oem IN ($exact) OR cross_reference IN ($exact) OR web_code IN ($exact)
+                         THEN 100 ELSE 0 END + $score AS relevance
              FROM stock_item HAVING relevance > 0 ORDER BY relevance DESC, reference, brand LIMIT 8",
-            array_merge($terms, array_map(static fn (string $term): string => '%'.str_replace('_', '!_', $term).'%', $terms)),
+            array_merge($terms, $terms, $terms, $terms, array_map(static fn (string $term): string => '%'.str_replace('_', '!_', $term).'%', $terms)),
         );
     }
 
@@ -129,30 +133,41 @@ final readonly class CsvStock implements StockCatalog, StockSynchronizer
     {
         $aliases = [
             'reference' => ['reference', 'ref', 'sku', 'codearticle', 'referencearticle', 'refarticle', 'productreference', 'partnumber'],
-            'label' => ['designation', 'libelle', 'nom', 'name', 'label', 'produit', 'description', 'productname', 'intitule', 'nomduproduit'],
-            'brand' => ['marque', 'brand', 'fabricant', 'manufacturer'],
-            'price' => ['prix', 'price', 'prixttc', 'unitprice', 'prixvente', 'prixdevente', 'prixunitaire'],
-            'quantity' => ['stock', 'quantite', 'qty', 'quantity', 'quantitestock', 'stockqty', 'quantitedisponible', 'qte'],
+            'label' => ['designation', 'libelle', 'nom', 'name', 'label', 'produit', 'description', 'productname', 'intitule', 'nomduproduit', 'descomclear'],
+            'brand' => ['marque', 'brand', 'fabricant', 'manufacturer', 'xxmarque'],
+            'price' => ['prix', 'price', 'prixttc', 'unitprice', 'prixvente', 'prixdevente', 'prixunitaire', 'salepricevatincluded'],
+            'quantity' => ['stock', 'quantite', 'qty', 'quantity', 'quantitestock', 'stockqty', 'quantitedisponible', 'qte', 'realstock'],
             'currency' => ['devise', 'currency'],
+            'cross_reference' => ['xxcorrespondance'],
+            'oem' => ['xxoem'],
+            'web_code' => ['xxcodeweb'],
+            'vehicle' => ['xxvehicule'],
+            'vehicle_years' => ['xxannee'],
+            'family' => ['familyname'],
         ];
         foreach ([';', ',', "\t"] as $delimiter) {
             $map = [];
+            $id = null;
             foreach (str_getcsv($line, $delimiter, '"', '') as $index => $column) {
                 $column = mb_strtolower($this->encoding($column ?? ''));
                 $column = strtr($column, ['é' => 'e', 'è' => 'e', 'ê' => 'e', 'à' => 'a', 'û' => 'u']);
                 $column = preg_replace('/[^a-z0-9]/', '', $column);
+                if ($column === 'id') {
+                    $id ??= $index;
+                }
                 foreach ($aliases as $field => $names) {
                     if (in_array($column, $names, true)) {
                         $map[$field] ??= $index;
                     }
                 }
             }
+            $map['reference'] ??= $id;
             if (isset($map['reference'], $map['label'], $map['price'], $map['quantity'])) {
                 return [$delimiter, $map];
             }
         }
 
-        throw new \DomainException('En-têtes CSV requis : référence, désignation, prix et quantité.');
+        throw new \DomainException('Colonnes CSV manquantes. Utilisez Id, DesComClear, SalePriceVatIncluded et RealStock, ou les en-têtes référence, désignation, prix et quantité.');
     }
 
     private function item(array $row, array $columns, int $line): array
@@ -164,19 +179,28 @@ final readonly class CsvStock implements StockCatalog, StockSynchronizer
         $brand = $values['brand'] ?? '';
         $currency = strtoupper(($values['currency'] ?? '') ?: 'MAD');
         $amount = str_replace([' ', "\u{00A0}", "\u{202F}", ','], ['', '', '', '.'], $values['price']);
+        $details = [];
+        foreach (self::DETAIL_FIELDS as $field) {
+            $value = $values[$field] ?? '';
+            if (mb_strlen($value) > 100) {
+                throw new \DomainException('Information de catalogue trop longue à l’enregistrement CSV '.$line.'.');
+            }
+            $details[] = $value === '' ? null : $value;
+        }
         if ($values['reference'] === '' || $values['label'] === '' || mb_strlen($values['reference']) > 100
-            || mb_strlen($brand) > 100 || mb_strlen($values['label']) > 255 || !preg_match('/^[A-Z]{3}$/D', $currency)
+            || mb_strlen($brand) > 100 || strlen($values['label']) > 65535 || !preg_match('/^[A-Z]{3}$/D', $currency)
             || !preg_match('/^(\d{1,8})(?:\.(\d{1,2}))?$/D', $amount, $price)
-            || !preg_match('/^\d{1,10}$/D', $values['quantity'])
+            || !preg_match('/^-?\d{1,10}$/D', $values['quantity'])
             || str_contains(implode($values), "\0")) {
             throw new \DomainException('Enregistrement CSV '.$line.' invalide. Vérifiez la référence, la désignation, le prix et la quantité.');
         }
         $minor = (int) $price[1] * 100 + (int) str_pad($price[2] ?? '', 2, '0');
-        if ($minor > 2147483647 || (int) $values['quantity'] > 2147483647) {
+        $quantity = (int) $values['quantity'];
+        if ($minor > 2147483647 || $quantity < -2147483648 || $quantity > 2147483647) {
             throw new \DomainException('Prix ou quantité hors limites à l’enregistrement CSV '.$line.'.');
         }
 
-        return [$values['reference'], $brand, $values['label'], $minor, $currency, (int) $values['quantity']];
+        return [$values['reference'], $brand, $values['label'], $minor, $currency, $quantity, ...$details];
     }
 
     private function encoding(string $value): string
@@ -186,10 +210,11 @@ final readonly class CsvStock implements StockCatalog, StockSynchronizer
 
     private function insert(array $batch, int $first, int $last): void
     {
+        $columns = ['reference', 'brand', 'label', 'price_minor', 'currency', 'quantity', ...self::DETAIL_FIELDS];
+        $row = '('.implode(', ', array_fill(0, count($columns), '?')).')';
         try {
             $this->db->executeStatement(
-                'INSERT INTO stock_item (reference, brand, label, price_minor, currency, quantity) VALUES '
-                .implode(',', array_fill(0, count($batch), '(?, ?, ?, ?, ?, ?)')),
+                'INSERT INTO stock_item ('.implode(', ', $columns).') VALUES '.implode(',', array_fill(0, count($batch), $row)),
                 array_merge(...$batch),
             );
         } catch (UniqueConstraintViolationException) {

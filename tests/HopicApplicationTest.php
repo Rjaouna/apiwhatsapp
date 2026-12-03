@@ -2,9 +2,11 @@
 
 namespace App\Tests;
 
+use App\Catalog\CsvStock;
 use App\Entity\User;
 use App\Message\ProcessWebhook;
 use App\Message\ReplyWithAssistant;
+use App\Repository\OperationsRepository;
 use App\Security\Accounts;
 use App\Dto\UserInput;
 use Doctrine\DBAL\Connection;
@@ -186,6 +188,36 @@ final class HopicApplicationTest extends WebTestCase
         $this->drain();
         self::assertSame(3, (int) $this->db->fetchOne("SELECT COUNT(*) FROM whats_app_message WHERE direction = 'inbound'"));
         self::assertSame(1, $openAiCalls);
+    }
+
+    public function testItemsExportImportsTtcPriceLongDescriptionsAndSearchableDetails(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $file = sys_get_temp_dir().DIRECTORY_SEPARATOR.'hopic-items-'.bin2hex(random_bytes(6)).'.csv';
+        $label = str_repeat('Désignation longue et détaillée. ', 12)."\nDeuxième ligne; avec séparateur.";
+        try {
+            file_put_contents($file, "\xEF\xBB\xBFId;UniqueId;DesComClear;RealStock;xx_correspondance;xx_OEM;SalePriceVatIncluded;SalePriceVatExcluded;xx_Annee;xx_Vehicule;xx_Marque;sysModifiedDate;xx_code_web;sysCreatedDate;FamilyName;ExportStartedAt;FtpFinishedAt\n"
+                ."ART-10;test-id;\"$label\";-3;CROSS-42;OEM-123;125.50;104.58;2019-2024;PEUGEOT;EXEMPLE;;WEB-10;;CARROSSERIE;;\n");
+            $this->write('PUT', '/api/catalog', ['path' => $file], $csrf);
+            self::assertResponseIsSuccessful();
+            $this->write('POST', '/api/catalog/import', [], $csrf);
+            self::assertResponseIsSuccessful();
+            self::assertSame(1, $this->json()['count']);
+        } finally {
+            unlink($file);
+        }
+
+        $catalog = new CsvStock($this->db, new OperationsRepository($this->db));
+        foreach (['OEM-123', 'CROSS-42', 'WEB-10', 'Peugeot 2024', 'carrosserie'] as $query) {
+            self::assertSame('ART-10', $catalog->search($query)[0]['reference']);
+        }
+        $item = $catalog->search('ART-10')[0];
+        self::assertSame($label, $item['label']);
+        self::assertSame('EXEMPLE', $item['brand']);
+        self::assertSame(12550, (int) $item['priceMinor']);
+        self::assertSame('MAD', $item['currency']);
+        self::assertSame(-3, (int) $item['quantity']);
+        self::assertSame('2019-2024', $item['vehicleYears']);
     }
 
     public function testChallengeExactlyAndInvalidToken(): void

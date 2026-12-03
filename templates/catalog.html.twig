@@ -25,7 +25,11 @@
             <div><dt>Articles</dt><dd data-stock-count>—</dd></div>
             <div><dt>Dernière mise à jour</dt><dd data-stock-date>—</dd></div>
         </dl>
-        <div class="panel-content pt-0"><p class="muted small mb-2" data-stock-source hidden></p><p class="muted small mb-0">Colonnes requises&nbsp;: référence, désignation, prix, quantité. La marque et la devise sont facultatives. Devise par défaut&nbsp;: MAD.</p></div>
+        <div class="panel-content pt-0">
+            <p class="muted small mb-2" data-stock-source hidden></p>
+            <p class="muted small mb-2">L’export de stock est reconnu par ses en-têtes <code>Id</code>, <code>DesComClear</code>, <code>SalePriceVatIncluded</code> et <code>RealStock</code>.</p>
+            <p class="muted small mb-0">Les CSV avec référence, désignation, prix et quantité restent compatibles. La devise par défaut est le MAD.</p>
+        </div>
     </section>
 </div>
 {% endblock %}
