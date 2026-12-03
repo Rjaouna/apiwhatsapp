@@ -2,7 +2,10 @@
 {% block title %}Messagerie · Hopic{% endblock %}
 {% block breadcrumb %}Messagerie{% endblock %}
 {% block content %}
-<div class="page-heading heading-with-controls"><div><h1>Messagerie</h1><p>Répondez à vos clients et suivez les conversations.</p></div><a class="btn btn-primary" href="{{ path('app_contacts') }}"><i class="bi bi-person-plus" aria-hidden="true"></i> Ouvrir un contact</a></div>
+<header class="page-heading heading-with-controls">
+    {% include 'partials/page_title.html.twig' with {title: 'Messagerie', description: 'Répondez aux clients et suivez les conversations WhatsApp.', icon: 'chat-left-text'} only %}
+    <a class="btn btn-outline-secondary" href="{{ path('app_contacts') }}"><i class="bi bi-people" aria-hidden="true"></i> Ouvrir les contacts</a>
+</header>
 <section class="panel inbox-grid" data-inbox data-view="list" aria-label="Messagerie WhatsApp">
     <div class="inbox-list">
         <div class="inbox-list-head"><h2>Conversations</h2><form data-filters class="inbox-filters">

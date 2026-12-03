@@ -2,11 +2,13 @@
 {% block title %}Événements · Hopic{% endblock %}
 {% block breadcrumb %}Événements{% endblock %}
 {% block content %}
-<div class="page-heading heading-with-controls"><div><h1>Événements</h1><p>Inspectez le traitement des notifications de Meta.</p></div><div class="page-actions">
+<header class="page-heading heading-with-controls">
+    {% include 'partials/page_title.html.twig' with {title: 'Événements', description: 'Suivez le traitement des notifications reçues de Meta.', icon: 'activity'} only %}
+    <div class="page-actions">
     {% if is_granted('ROLE_ADMIN') %}<button class="btn btn-outline-secondary" type="button" data-command="export"><i class="bi bi-download" aria-hidden="true"></i> Exporter en CSV</button>{% endif %}
     <button class="btn btn-primary" type="button" data-command="refresh"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Actualiser</button>
-</div></div>
-<section class="panel">
+</div></header>
+<section class="panel" aria-label="Notifications WhatsApp">
     <form class="list-filters filter-form" data-filters>
         <label class="search-control"><i class="bi bi-search" aria-hidden="true"></i><input aria-label="Rechercher un événement" name="q" type="search" class="form-control" placeholder="Type, identifiant, corrélation…"></label>
         <select class="form-select" name="status" aria-label="Statut"><option value="">Tous les statuts</option><option value="processed">Traité</option><option value="pending">En attente</option><option value="processing">En cours</option><option value="failed">Erreur</option><option value="ignored">Ignoré</option></select>

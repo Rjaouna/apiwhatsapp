@@ -2,7 +2,10 @@
 {% block title %}Paramètres WhatsApp · Hopic{% endblock %}
 {% block breadcrumb %}Paramètres WhatsApp{% endblock %}
 {% block content %}
-<div class="page-heading heading-with-controls"><div><h1>Paramètres WhatsApp</h1><p>Configurez le numéro, le webhook et les tests de connexion.</p></div><button type="button" class="btn btn-outline-secondary" data-command="configuration"><i class="bi bi-check2-square" aria-hidden="true"></i> Vérifier la configuration</button></div>
+<header class="page-heading heading-with-controls">
+    {% include 'partials/page_title.html.twig' with {title: 'Paramètres WhatsApp', description: 'Configurez votre numéro et vérifiez la connexion à Meta.', icon: 'whatsapp'} only %}
+    <button type="button" class="btn btn-outline-secondary" data-command="configuration"><i class="bi bi-check2-square" aria-hidden="true"></i> Vérifier la configuration</button>
+</header>
 <div class="settings-grid">
     <section class="panel settings-panel">
         <div class="panel-heading"><div><h2>Connexion Meta</h2><p>Identifiants et vérification de l’API</p></div><span class="metric-icon tone-green"><i class="bi bi-whatsapp" aria-hidden="true"></i></span></div>

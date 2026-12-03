@@ -51,6 +51,8 @@ final class HopicApplicationTest extends WebTestCase
         $csrf = $this->login('ROLE_ADMIN');
         $this->client->request('GET', '/agent-ia');
         self::assertSelectorExists('select[name="model"]');
+        self::assertSelectorExists('textarea[name="companyDescription"]');
+        self::assertSelectorExists('textarea[name="instructions"]');
         $this->client->request('GET', '/api/assistant');
         self::assertSame('missing', $this->json()['keyState']);
         self::assertArrayHasKey('gpt-6-luna', $this->json()['models']);
@@ -60,6 +62,7 @@ final class HopicApplicationTest extends WebTestCase
         $this->write('PUT', '/api/assistant', $config + ['key' => $secret], $csrf);
         self::assertResponseIsSuccessful();
         self::assertTrue($this->json()['hasKey']);
+        self::assertSame('sk-fake••••••only', $this->json()['keyPreview']);
         self::assertFalse($this->json()['enabled']);
         self::assertSame('unverified', $this->json()['keyState']);
 
@@ -126,10 +129,14 @@ final class HopicApplicationTest extends WebTestCase
         }
 
         $apiKey = 'sk-fake-key-for-local-test';
-        $config = ['model' => 'gpt-4.1-mini', 'instructions' => 'Vente de filtres.', 'enabled' => true];
+        $config = [
+            'model' => 'gpt-4.1-mini', 'companyDescription' => 'Le comptoir est à Casablanca.',
+            'instructions' => 'Demander la référence du filtre.', 'enabled' => true,
+        ];
         $this->write('PUT', '/api/assistant', $config + ['key' => $apiKey], $csrf);
         self::assertResponseIsSuccessful();
         self::assertTrue($this->json()['hasKey']);
+        self::assertSame('Le comptoir est à Casablanca.', $this->json()['companyDescription']);
         self::assertStringNotContainsString($apiKey, $this->client->getResponse()->getContent());
         self::assertStringNotContainsString($apiKey, $this->db->fetchOne("SELECT setting_value FROM application_setting WHERE setting_key = 'assistant.config'"));
         $this->write('PUT', '/api/assistant', $config + ['key' => ''], $csrf);
@@ -150,6 +157,8 @@ final class HopicApplicationTest extends WebTestCase
             ++$openAiCalls;
             self::assertStringContainsString('AB-123', $request['input'][0]['content']);
             self::assertStringContainsString('125.50', $request['input'][0]['content']);
+            self::assertStringContainsString("Présentation de l’entreprise\nLe comptoir est à Casablanca.", $request['instructions']);
+            self::assertStringContainsString("Consignes de réponse\nDemander la référence du filtre.", $request['instructions']);
             self::assertStringNotContainsString('33600000001', json_encode($request['input']));
 
             return new MockResponse(json_encode(['status' => 'completed', 'output' => [[
@@ -218,6 +227,22 @@ final class HopicApplicationTest extends WebTestCase
         self::assertSame('MAD', $item['currency']);
         self::assertSame(-3, (int) $item['quantity']);
         self::assertSame('2019-2024', $item['vehicleYears']);
+
+        for ($index = 1; $index <= 8; ++$index) {
+            $this->db->insert('stock_item', [
+                'reference' => 'ZZ-'.$index, 'brand' => '', 'label' => 'Catalogue QA',
+                'price_minor' => 1000, 'currency' => 'MAD', 'quantity' => 1,
+            ]);
+        }
+        $this->client->request('GET', '/api/catalog/items');
+        self::assertResponseIsSuccessful();
+        self::assertCount(7, $this->json()['rows']);
+        self::assertTrue($this->json()['more']);
+        $this->client->request('GET', '/api/catalog/items?page=2');
+        self::assertCount(2, $this->json()['rows']);
+        self::assertFalse($this->json()['more']);
+        $this->client->request('GET', '/api/catalog/items?q=OEM-123');
+        self::assertSame(['ART-10'], array_column($this->json()['rows'], 'reference'));
     }
 
     public function testChallengeExactlyAndInvalidToken(): void
@@ -393,7 +418,7 @@ final class HopicApplicationTest extends WebTestCase
             $this->client->request('GET', $path);
             self::assertResponseIsSuccessful($path);
         }
-        foreach (['/administration', '/base-de-donnees', '/agent-ia', '/api/catalog', '/api/assistant'] as $path) {
+        foreach (['/administration', '/base-de-donnees', '/agent-ia', '/api/catalog', '/api/catalog/items', '/api/assistant'] as $path) {
             $this->client->request('GET', $path);
             self::assertResponseStatusCodeSame(403, $path);
         }

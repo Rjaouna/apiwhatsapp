@@ -51,3 +51,16 @@ Renseignez le jeton serveur, le secret d’application, le jeton de vérificatio
 1. **Stock CSV** — l’import AJAX manuel et transactionnel alimente le catalogue. Une récupération distante authentifiée et planifiée peut compléter cet import.
 2. **OpenAI** — un handler Messenger génère les réponses automatiques lorsque l’administrateur active l’agent. Les collaborateurs peuvent suspendre l’agent par conversation. Le suivi des coûts et des volumes de jetons reste une évolution possible.
 
+## Audit de cohérence des interfaces
+
+| Écrans | Changements et vérifications |
+|---|---|
+| Navigation et accès | Menu regroupé par usage, état actif visible, accès administrateur réservé et retour du focus au bouton de menu sur mobile. Connexion et aide du webhook reprennent les couleurs et les composants de la console. |
+| Vue d’ensemble et messagerie | Titres de page homogènes, graphiques et badges coordonnés. La fenêtre de service et la disponibilité de l’agent affichent un état textuel. Ouverture d’une conversation de recette et retour à la liste vérifiés sur mobile. |
+| Contacts, événements, journaux et administration | Filtres, boutons, colonnes et pagination s’appuient sur les mêmes composants. Les tableaux techniques conservent leur défilement dans la carte sur les petits écrans. |
+| Paramètres WhatsApp | Les actions de connexion, de vérification du webhook et d’envoi de test restent identifiables dans des panneaux distincts, avec des contrôles communs. |
+| Base de données | Nombre total et date d’import visibles. Recherche AJAX et pagination serveur à sept articles. Passage à la page suivante, recherche OEM et ouverture de la fiche vérifiés dans le navigateur. Sur mobile, une ligne devient une fiche compacte. |
+| Agent IA | Statuts de la clé et de l’agent distincts, aperçu masqué dans le champ et deux zones éditables pour le contexte et les consignes. Sauvegarde et rechargement vérifiés avec une clé fictive. Les deux textes sont testés dans la requête de génération simulée. |
+
+Les neuf écrans administrateur ont été ouverts dans le navigateur à 390, 900 et 1 440 px, sans débordement horizontal de la page. La recette utilise une base locale isolée avec des données fictives.
+

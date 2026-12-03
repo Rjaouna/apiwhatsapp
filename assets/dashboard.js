@@ -1,6 +1,6 @@
 import { all, date, direction, emptyRow, eventName, number, one, row, badge } from './ui.js';
 
-const palette = ['#3972ef', '#168361', '#8265c8', '#54799e', '#e3a343', '#7582a4', '#bc6573', '#6089ba'];
+const palette = ['#3569bf', '#087361', '#7959ad', '#506c8c', '#b57b27', '#5f7799', '#b05d6a', '#468799'];
 
 export class Dashboard {
     constructor() {
@@ -25,7 +25,14 @@ export class Dashboard {
             queue: number(t.pending) + ' en file · ' + number(t.failed) + ' en échec',
             lastError: t.lastError ? t.lastError.endpoint + ' · ' + date(t.lastError.created_at) : 'Aucune enregistrée',
         };
-        for (const [key, value] of Object.entries(values)) one('[data-health="' + key + '"]').textContent = value;
+        for (const [key, value] of Object.entries(values)) {
+            const indicator = one('[data-health="' + key + '"]');
+            if (key === 'configuration') {
+                indicator.replaceChildren(badge(t.configProblems.length ? 'pending' : (t.lastTest?.ok ? 'success' : 'processing'), value));
+            } else {
+                indicator.textContent = value;
+            }
+        }
         one('[data-recent]').replaceChildren(...(data.recent.length ? data.recent.map(event => row(
             eventName(event.event_type), direction(event.direction), date(event.received_at), badge(event.status),
             event.duration_ms === null ? '—' : number(event.duration_ms) + ' ms',
@@ -39,8 +46,8 @@ export class Dashboard {
             const values = rows.map(item => +item.value);
             one('[data-chart-note="' + key + '"]').hidden = values.some(Boolean);
             this.chart(key, type, rows.map(item => key === 'apiErrors' ? item.label.slice(5) : eventName(item.label)), [{
-                label: title, data: values, backgroundColor: type === 'doughnut' ? rows.map((_, i) => palette[i % palette.length]) : '#6b96f5',
-                borderColor: type === 'doughnut' ? '#fff' : '#3972ef', borderRadius: type === 'bar' ? 4 : 0, tension: .28,
+                label: title, data: values, backgroundColor: type === 'doughnut' ? rows.map((_, i) => palette[i % palette.length]) : '#7b9ed7',
+                borderColor: type === 'doughnut' ? '#fff' : palette[0], borderRadius: type === 'bar' ? 4 : 0, tension: .28,
             }], key !== 'apiErrors' && type === 'bar');
         }
     }
@@ -51,8 +58,8 @@ export class Dashboard {
         one('[data-chart-range]').textContent = this.hourly ? 'Répartition par heure locale' : 'Comparaison des volumes par jour';
         one('[data-chart-empty]').hidden = rows.some(item => +item.inbound || +item.outbound);
         this.chart('activity', this.hourly ? 'bar' : 'line', rows.map(item => this.hourly ? item.label : item.label.slice(5)), [
-            { label: 'Reçus', data: rows.map(item => +item.inbound), borderColor: '#3972ef', backgroundColor: this.hourly ? '#6b96f5' : '#3972ef18', fill: !this.hourly, borderRadius: 4, tension: .32 },
-            { label: 'Envoyés', data: rows.map(item => +item.outbound), borderColor: '#168361', backgroundColor: this.hourly ? '#5cba9a' : '#16836112', fill: !this.hourly, borderRadius: 4, tension: .32 },
+            { label: 'Reçus', data: rows.map(item => +item.inbound), borderColor: palette[0], backgroundColor: this.hourly ? '#7b9ed7' : '#3569bf18', fill: !this.hourly, borderRadius: 4, tension: .32 },
+            { label: 'Envoyés', data: rows.map(item => +item.outbound), borderColor: palette[1], backgroundColor: this.hourly ? '#50a895' : '#08736115', fill: !this.hourly, borderRadius: 4, tension: .32 },
         ]);
         for (const button of all('[data-command^="chart-"]')) {
             const selected = this.hourly ? button.dataset.command === 'chart-hour' : button.dataset.command === 'chart-day';

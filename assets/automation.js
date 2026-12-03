@@ -1,17 +1,21 @@
-import { api, badge, date, node, number, one } from './ui.js';
+import { api, badge, button, date, detailGrid, emptyRow, node, number, one, row } from './ui.js';
 
 export class Automation {
-    constructor(catalog) {
+    constructor(catalog, workspace) {
         this.catalog = catalog;
+        this.workspace = workspace;
         this.url = catalog ? '/api/catalog' : '/api/assistant';
         this.form = one('[data-form="automation"]');
         this.action = one('[data-command="' + (catalog ? 'import-catalog' : 'test-assistant') + '"]', this.form);
         this.form.addEventListener('input', () => this.updateAction());
     }
 
-    async refresh(signal) {
-        this.render(await api(this.url, {signal}));
-        one('fieldset', this.form).disabled = false;
+    async refresh(params, signal) {
+        if (!this.catalog || !this.data) {
+            this.render(await api(this.url, {signal}));
+            one('fieldset', this.form).disabled = false;
+        }
+        if (this.catalog) await this.refreshItems(params, signal);
     }
 
     render(data) {
@@ -20,21 +24,69 @@ export class Automation {
         if (this.catalog) {
             fields.path.value = data.path;
             one('[data-stock-count]').textContent = number(data.count);
-            one('[data-stock-date]').textContent = date(data.importedAt);
+            one('[data-stock-date]').replaceChildren(badge(data.importedAt ? 'success' : 'disabled', data.importedAt ? date(data.importedAt) : 'Aucun import'));
             const source = one('[data-stock-source]');
             source.hidden = !data.importedPath || data.path === data.importedPath;
             source.textContent = 'Le catalogue actif provient du chemin précédemment importé.';
         } else {
             fields.key.value = '';
+            fields.key.placeholder = data.keyPreview ?? '';
             fields.key.disabled = !data.storageReady;
             fields.model.replaceChildren(...Object.entries(data.models).map(([id, label]) => node('option', label, {value: id})));
             fields.model.value = data.model;
+            fields.companyDescription.value = data.companyDescription;
             fields.instructions.value = data.instructions;
             fields.enabled.checked = data.enabled;
             fields.enabled.disabled = !data.storageReady;
             this.renderVerification(data);
         }
         this.updateAction();
+    }
+
+    async refreshItems(params, signal) {
+        const table = one('[data-catalog-rows]');
+        table.setAttribute('aria-busy', 'true');
+        try {
+            const result = await api(this.url + '/items?' + params, {signal});
+            if (signal.aborted) return;
+            this.items = result.rows;
+            const rows = result.rows.map((item, index) => {
+                const description = node('span', item.label, {class: 'catalog-item-label', title: item.label});
+                const article = row(
+                    button(item.reference, 'catalog-item', index, 'table-link catalog-ref'),
+                    description, item.brand || '—', this.stockBadge(item.quantity),
+                    node('span', this.price(item), {class: 'catalog-amount'}),
+                );
+                article.setAttribute('role', 'row');
+                for (const cell of article.cells) cell.setAttribute('role', 'cell');
+                return article;
+            });
+            table.replaceChildren(...(rows.length ? rows : [emptyRow(5, params.get('q')?.trim()
+                ? 'Aucun article ne correspond à cette recherche.'
+                : 'Importez un fichier CSV pour afficher vos articles.')]));
+            this.workspace.pagination(result);
+        } finally {
+            if (!signal.aborted) table.setAttribute('aria-busy', 'false');
+        }
+    }
+
+    itemDetails(index) {
+        const item = this.items?.[index];
+        if (!item) return;
+        this.workspace.dialog(item.reference, detailGrid([
+            ['Désignation', item.label], ['Marque', item.brand || '—'],
+            ['Prix TTC', this.price(item)], ['Stock', this.stockBadge(item.quantity)],
+            ['OEM', item.oem], ['Correspondance', item.crossReference],
+            ['Code web', item.webCode], ['Véhicule', item.vehicle], ['Années', item.vehicleYears], ['Famille', item.family],
+        ].filter(([, value]) => value)));
+    }
+
+    stockBadge(quantity) {
+        return Number(quantity) > 0 ? badge('success', number(quantity) + ' en stock') : badge('disabled', 'Indisponible');
+    }
+
+    price(item) {
+        return new Intl.NumberFormat('fr-FR', {style: 'currency', currency: item.currency}).format(Number(item.priceMinor) / 100);
     }
 
     renderVerification(data) {
@@ -45,9 +97,7 @@ export class Automation {
         };
         one('[data-assistant-key]').textContent = keyHints[data.keyState]
             ?? (data.hasKey ? 'Laissez ce champ vide pour conserver la clé enregistrée.' : 'Saisissez une clé API pour connecter l’agent.');
-        const saved = badge(data.hasKey ? 'success' : 'disabled');
-        saved.textContent = data.hasKey ? 'Enregistrée' : 'Absente';
-        one('[data-assistant-key-saved]').replaceChildren(saved);
+        one('[data-assistant-key-saved]').replaceChildren(badge(data.hasKey ? 'success' : 'disabled', data.hasKey ? 'Enregistrée' : 'Absente'));
         const keyBadges = {
             missing: ['disabled', 'En attente'],
             storage_missing: ['failed', 'Stockage indisponible'],
@@ -57,15 +107,12 @@ export class Automation {
             unverified: ['pending', 'À vérifier'],
         };
         const [style, label] = keyBadges[data.keyState];
-        const key = badge(style);
-        key.textContent = label;
-        one('[data-assistant-key-state]').replaceChildren(key);
+        one('[data-assistant-key-state]').replaceChildren(badge(style, label));
         one('[data-assistant-storage]').hidden = data.storageReady;
-        one('[data-assistant-status]').replaceChildren(badge(data.enabled ? 'active' : 'disabled'));
+        one('[data-assistant-status]').replaceChildren(badge(data.enabled ? 'active' : 'disabled', data.enabled ? 'Activées' : 'Désactivées'));
 
         const test = data.lastTest;
-        const result = badge(test ? (test.successful ? 'success' : 'failed') : 'disabled');
-        result.textContent = test ? (test.successful ? 'Réussi' : 'Échoué') : 'Aucun test';
+        const result = test ? badge(test.successful ? 'success' : 'failed', test.successful ? 'Réussi' : 'Échoué') : badge('disabled', 'Aucun test');
         one('[data-assistant-test-state]').replaceChildren(result);
         const timestamp = one('[data-assistant-test-date]');
         timestamp.hidden = !test;
@@ -84,8 +131,11 @@ export class Automation {
     }
 
     async submit() {
-        const { path, key, model, instructions, enabled } = this.form.elements;
-        const body = this.catalog ? {path: path.value} : {key: key.value, model: model.value, instructions: instructions.value, enabled: enabled.checked};
+        const { path, key, model, companyDescription, instructions, enabled } = this.form.elements;
+        const body = this.catalog ? {path: path.value} : {
+            key: key.value, model: model.value, companyDescription: companyDescription.value,
+            instructions: instructions.value, enabled: enabled.checked,
+        };
         const verify = !this.catalog && (body.key !== '' || body.model !== this.data.model);
         await this.perform('Enregistrement…', async () => {
             const data = await api(this.url, {method: 'PUT', body});
@@ -107,6 +157,8 @@ export class Automation {
             }
             const result = await api(this.url + '/import', {method: 'POST'});
             this.render(result);
+            this.workspace.current = 1;
+            await this.workspace.refresh();
             return number(result.count) + ' article(s) importé(s).';
         });
     }

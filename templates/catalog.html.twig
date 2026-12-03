@@ -2,34 +2,53 @@
 {% block title %}Base de données · Hopic{% endblock %}
 {% block breadcrumb %}Base de données{% endblock %}
 {% block content %}
-<div class="page-heading"><h1>Base de données</h1><p>Importez le catalogue de pièces utilisé par l’agent IA.</p></div>
-<div class="settings-grid">
-    <section class="panel settings-panel">
-        <div class="panel-heading"><h2>Fichier CSV</h2><span class="metric-icon tone-blue"><i class="bi bi-filetype-csv" aria-hidden="true"></i></span></div>
+<header class="page-heading">
+    {% include 'partials/page_title.html.twig' with {title: 'Base de données', description: 'Consultez le catalogue de pièces utilisé par l’agent IA et importez votre stock.', icon: 'database'} only %}
+</header>
+
+<div class="catalog-overview">
+    <div class="catalog-summary" aria-label="État du catalogue">
+        <section class="panel catalog-stat catalog-stat-stock">
+            <span class="metric-icon tone-green"><i class="bi bi-box-seam" aria-hidden="true"></i></span>
+            <h2>Articles en catalogue</h2>
+            <strong class="catalog-count" data-stock-count>—</strong>
+        </section>
+        <section class="panel catalog-stat catalog-stat-date">
+            <span class="metric-icon tone-blue"><i class="bi bi-calendar-check" aria-hidden="true"></i></span>
+            <h2>Dernière mise à jour</h2>
+            <span data-stock-date>—</span>
+        </section>
+        <p class="inline-notice" data-stock-source hidden></p>
+    </div>
+
+    <section class="panel settings-panel catalog-import" aria-labelledby="catalog-import-title">
+        <div class="panel-heading"><h2 id="catalog-import-title">Source du catalogue</h2><span class="metric-icon tone-slate"><i class="bi bi-filetype-csv" aria-hidden="true"></i></span></div>
         <form class="panel-content" data-form="automation" autocomplete="off">
             <fieldset class="form-stack" disabled>
                 <label for="catalog-path">Chemin du fichier sur le serveur</label>
                 <input class="form-control" id="catalog-path" name="path" placeholder="/chemin/vers/stock.csv" maxlength="1024" aria-describedby="catalog-help" required>
-                <p class="muted small mb-0" id="catalog-help">Enregistrez le chemin, puis cliquez sur Mettre à jour après chaque remplacement du fichier.</p>
-                <div class="d-flex flex-wrap gap-2 mt-2">
+                <p class="field-hint" id="catalog-help">Enregistrez le chemin, puis importez les articles avec <strong>Mettre à jour</strong>.</p>
+                <div class="form-actions">
                     <button class="btn btn-outline-secondary" type="submit">Enregistrer</button>
                     <button class="btn btn-primary" type="button" data-command="import-catalog" disabled><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Mettre à jour</button>
                 </div>
             </fieldset>
-            <p class="small mt-3 mb-0" data-automation-feedback role="status" hidden></p>
+            <p class="form-feedback" data-automation-feedback role="status" hidden></p>
         </form>
     </section>
-    <section class="panel settings-panel">
-        <div class="panel-heading"><h2>Catalogue actif</h2><span class="metric-icon tone-green"><i class="bi bi-database" aria-hidden="true"></i></span></div>
-        <dl class="health-list">
-            <div><dt>Articles</dt><dd data-stock-count>—</dd></div>
-            <div><dt>Dernière mise à jour</dt><dd data-stock-date>—</dd></div>
-        </dl>
-        <div class="panel-content pt-0">
-            <p class="muted small mb-2" data-stock-source hidden></p>
-            <p class="muted small mb-2">L’export de stock est reconnu par ses en-têtes <code>Id</code>, <code>DesComClear</code>, <code>SalePriceVatIncluded</code> et <code>RealStock</code>.</p>
-            <p class="muted small mb-0">Les CSV avec référence, désignation, prix et quantité restent compatibles. La devise par défaut est le MAD.</p>
-        </div>
-    </section>
 </div>
+
+<section class="panel catalog-results" aria-labelledby="catalog-results-title">
+    <div class="panel-heading catalog-toolbar">
+        <h2 id="catalog-results-title">Articles du catalogue</h2>
+        <form class="catalog-filters" data-filters role="search">
+            <label class="search-control" for="catalog-query"><i class="bi bi-search" aria-hidden="true"></i><span class="sr-label">Rechercher un article</span><input id="catalog-query" class="form-control" type="search" name="q" placeholder="Référence, désignation, marque, OEM…" maxlength="190"></label>
+        </form>
+    </div>
+    <div class="table-responsive"><table class="table app-table catalog-table" aria-label="Articles du catalogue" role="table">
+        <thead role="rowgroup"><tr role="row"><th scope="col">Référence</th><th scope="col">Désignation</th><th scope="col">Marque</th><th scope="col">Stock</th><th scope="col" class="catalog-price">Prix TTC</th></tr></thead>
+        <tbody role="rowgroup" data-catalog-rows aria-busy="true"><tr role="row"><td colspan="5"><div class="skeleton-line"></div></td></tr></tbody>
+    </table></div>
+    {% include 'partials/pagination.html.twig' %}
+</section>
 {% endblock %}

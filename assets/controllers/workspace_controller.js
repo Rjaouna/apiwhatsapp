@@ -39,7 +39,7 @@ export default class WorkspaceController extends Controller {
         } else if (this.page === 'app_settings') {
             this.settings = new Settings(this);
         } else if (this.page === 'app_catalog' || this.page === 'app_assistant') {
-            this.automation = new Automation(this.page === 'app_catalog');
+            this.automation = new Automation(this.page === 'app_catalog', this);
         } else {
             this.list = new ListPages(this);
             if (this.page === 'app_events') {
@@ -63,7 +63,9 @@ export default class WorkspaceController extends Controller {
 
     toggleSidebar() {
         if (this.media.matches) {
-            this.element.classList.toggle('mobile-open');
+            const open = this.element.classList.toggle('mobile-open');
+            const target = open ? one('.nav-item[aria-current="page"]') : one('.sidebar-toggle');
+            target?.focus({preventScroll: true});
         } else {
             const collapsed = this.element.classList.toggle('collapsed');
             localStorage.setItem('hopic.navigation', collapsed ? 'collapsed' : 'expanded');
@@ -121,7 +123,7 @@ export default class WorkspaceController extends Controller {
             } else if (this.settings) {
                 await this.settings.refresh(signal);
             } else if (this.automation) {
-                await this.automation.refresh(signal);
+                await this.automation.refresh(params, signal);
             } else if (this.inbox) {
                 await this.inbox.refresh(params, quiet);
             } else {
@@ -263,6 +265,7 @@ export default class WorkspaceController extends Controller {
                 case 'test-api': await this.settings.test(); break;
                 case 'test-webhook': await this.settings.testWebhook(); break;
                 case 'import-catalog': case 'test-assistant': await this.automation.runAction(); break;
+                case 'catalog-item': this.automation.itemDetails(id); break;
                 case 'conversation-assistant': await this.inbox.toggleAssistant(); break;
             }
         } catch (error) {

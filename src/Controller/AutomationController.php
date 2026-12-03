@@ -33,6 +33,12 @@ final class AutomationController extends AbstractController
         return $this->json($this->catalog->status());
     }
 
+    #[Route('/api/catalog/items', methods: ['GET'])]
+    public function catalogItems(Request $request): JsonResponse
+    {
+        return $this->json($this->catalog->preview(trim(mb_substr($request->query->getString('q'), 0, 190)), $this->input->page($request)));
+    }
+
     #[Route('/api/catalog', methods: ['PUT'])]
     public function saveCatalog(Request $request): JsonResponse
     {
@@ -69,7 +75,8 @@ final class AutomationController extends AbstractController
             throw new \DomainException('Indiquez si les réponses automatiques sont activées.');
         }
         $this->agent->save($actor->getId(), $this->input->text($data, 'model', 120),
-            $this->input->text($data, 'instructions', 4000), $this->input->text($data, 'key', 512), $data['enabled']);
+            $this->input->text($data, 'instructions', 4000), $this->input->text($data, 'key', 512), $data['enabled'],
+            array_key_exists('companyDescription', $data) ? $this->input->text($data, 'companyDescription', 4000) : null);
 
         return $this->json($this->agent->status());
     }

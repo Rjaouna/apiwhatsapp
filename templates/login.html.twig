@@ -8,6 +8,7 @@
     </div>
     <div class="login-form-area">
         <form method="post" action="{{ path('app_login') }}" class="panel login-form" data-action="submit->login#submit">
+            <span class="page-icon" aria-hidden="true"><i class="bi bi-shield-lock"></i></span>
             <h1>Connexion</h1><p class="muted">Identifiez-vous pour accéder à Hopic.</p>
             <div class="alert alert-danger" role="alert" data-login-error {% if not failed %}hidden{% endif %}>Connexion refusée. Vérifiez vos identifiants ou réessayez plus tard.</div>
             <label for="email" class="form-label">Adresse e-mail</label><input id="email" type="email" name="email" value="{{ last }}" class="form-control" autocomplete="username" required maxlength="190">

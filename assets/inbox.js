@@ -85,12 +85,14 @@ export class Inbox {
         one('[data-info-phone]').textContent = chat.phone ? '+' + chat.phone : chat.wa_id;
         const open = chat.last_inbound_at && new Date(chat.last_inbound_at.replace(' ', 'T') + 'Z').valueOf() > Date.now() - 86400000;
         this.windowOpen = !!open;
-        one('[data-thread-window]').textContent = open ? 'Fenêtre de service ouverte' : 'Modèle approuvé requis';
+        one('[data-thread-window]').replaceChildren(badge(open ? 'success' : 'pending', open ? 'Fenêtre de service ouverte' : 'Modèle approuvé requis'));
         const assistant = one('[data-command="conversation-assistant"]');
         const paused = chat.mode === 'human';
         assistant.hidden = !this.data.assistantEnabled;
         assistant.textContent = paused ? 'Réactiver' : 'Reprendre la main';
-        one('[data-conversation-assistant]').textContent = this.data.assistantEnabled ? (paused ? 'En pause' : 'Activé') : 'Désactivé';
+        one('[data-conversation-assistant]').replaceChildren(this.data.assistantEnabled
+            ? badge(paused ? 'pending' : 'active', paused ? 'En pause' : 'Activé')
+            : badge('disabled'));
         one('[data-command="read"]').disabled = !+chat.unread;
         one('[data-thread]').hidden = false;
         one('[data-inbox-empty]').hidden = true;

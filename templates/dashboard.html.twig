@@ -2,10 +2,10 @@
 {% block title %}Vue d’ensemble · Hopic{% endblock %}
 {% block chart_script %}<script defer src="{{ asset('vendor/chart.js') }}"></script>{% endblock %}
 {% block content %}
-<div class="page-heading heading-with-controls">
-    <div><h1>Vue d’ensemble</h1><p>Suivez l’activité de votre compte WhatsApp Business.</p></div>
+<header class="page-heading heading-with-controls">
+    {% include 'partials/page_title.html.twig' with {title: 'Vue d’ensemble', description: 'Suivez l’activité et la disponibilité de votre canal WhatsApp.', icon: 'grid-1x2'} only %}
     <form class="filter-form" data-filters>{% include 'partials/period.html.twig' %}<button type="button" class="btn btn-outline-secondary" data-command="refresh" title="Actualiser"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span class="sr-label">Actualiser</span></button></form>
-</div>
+</header>
 <section class="metric-grid" aria-label="Indicateurs de messagerie">
 {% set metrics = {
     inbound: ['Messages reçus', 'arrow-down-left', 'blue'],

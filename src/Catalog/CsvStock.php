@@ -7,12 +7,15 @@ use App\Integration\StockSynchronizer;
 use App\Repository\OperationsRepository;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\DBAL\ParameterType;
 
 final readonly class CsvStock implements StockCatalog, StockSynchronizer
 {
     private const SOURCE = 'stock.path';
     private const IMPORT = 'stock.import';
     private const DETAIL_FIELDS = ['cross_reference', 'oem', 'web_code', 'vehicle', 'vehicle_years', 'family'];
+    private const ITEM_COLUMNS = 'reference, brand, label, price_minor AS priceMinor, currency, quantity,
+        cross_reference AS crossReference, oem, web_code AS webCode, vehicle, vehicle_years AS vehicleYears, family';
 
     public function __construct(private Connection $db, private OperationsRepository $operations) {}
 
@@ -91,6 +94,23 @@ final readonly class CsvStock implements StockCatalog, StockSynchronizer
 
     public function search(string $query): iterable
     {
+        return $this->matchingItems($query, 8, 0);
+    }
+
+    public function preview(string $query, int $page): array
+    {
+        $limit = 7;
+        $offset = ($page - 1) * $limit;
+        $rows = $query === '' ? $this->db->fetchAllAssociative(
+            'SELECT '.self::ITEM_COLUMNS.' FROM stock_item ORDER BY reference, brand LIMIT ? OFFSET ?',
+            [$limit + 1, $offset], [ParameterType::INTEGER, ParameterType::INTEGER],
+        ) : $this->matchingItems($query, $limit + 1, $offset);
+
+        return ['rows' => array_slice($rows, 0, $limit), 'more' => count($rows) > $limit];
+    }
+
+    private function matchingItems(string $query, int $limit, int $offset): array
+    {
         preg_match_all('/[\pL\pN]+(?:[._-][\pL\pN]+)*/u', mb_strtolower($query), $matches);
         $stop = ['de', 'du', 'des', 'le', 'la', 'les', 'un', 'une', 'et', 'en', 'pour', 'avec', 'sur', 'est', 'vous', 'mon', 'ma', 'me', 'par', 'prix', 'pièce', 'pièces', 'stock', 'bonjour', 'merci', 'cherche', 'avez', 'référence', 'disponible'];
         $terms = array_slice(array_values(array_unique(array_filter($matches[0] ?? [], static fn (string $word): bool =>
@@ -106,11 +126,10 @@ final readonly class CsvStock implements StockCatalog, StockSynchronizer
         $score = implode(' + ', array_fill(0, count($terms), $clause));
 
         return $this->db->fetchAllAssociative(
-            "SELECT reference, brand, label, price_minor AS priceMinor, currency, quantity,
-                    cross_reference AS crossReference, oem, web_code AS webCode, vehicle, vehicle_years AS vehicleYears, family,
+            'SELECT '.self::ITEM_COLUMNS.",
                     CASE WHEN reference IN ($exact) OR oem IN ($exact) OR cross_reference IN ($exact) OR web_code IN ($exact)
                          THEN 100 ELSE 0 END + $score AS relevance
-             FROM stock_item HAVING relevance > 0 ORDER BY relevance DESC, reference, brand LIMIT 8",
+             FROM stock_item HAVING relevance > 0 ORDER BY relevance DESC, reference, brand LIMIT $limit OFFSET $offset",
             array_merge($terms, $terms, $terms, $terms, array_map(static fn (string $term): string => '%'.str_replace('_', '!_', $term).'%', $terms)),
         );
     }

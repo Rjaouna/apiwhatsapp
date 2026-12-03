@@ -2,9 +2,12 @@
 {% block title %}Journaux · Hopic{% endblock %}
 {% block breadcrumb %}Journaux{% endblock %}
 {% block content %}
-<div class="page-heading heading-with-controls"><div><h1>Journaux</h1><p>Consultez les appels à Meta et les actions enregistrées.</p></div><button class="btn btn-outline-secondary" type="button" data-command="refresh"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Actualiser</button></div>
-<section class="panel">
-    <form class="list-filters" data-filters><label for="log-kind" class="sr-label">Journal</label><select class="form-select" id="log-kind" name="kind"><option value="api">Appels API</option>{% if is_granted('ROLE_ADMIN') %}<option value="audit">Audit administratif</option>{% endif %}</select></form>
+<header class="page-heading heading-with-controls">
+    {% include 'partials/page_title.html.twig' with {title: 'Journaux', description: 'Consultez les appels à Meta et les actions enregistrées.', icon: 'journal-text'} only %}
+    <button class="btn btn-outline-secondary" type="button" data-command="refresh"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Actualiser</button>
+</header>
+<section class="panel" aria-labelledby="logs-history">
+    <div class="panel-heading table-toolbar"><h2 id="logs-history">Historique</h2><form class="toolbar-filters" data-filters><label for="log-kind" class="sr-label">Journal</label><select class="form-select" id="log-kind" name="kind"><option value="api">Appels API</option>{% if is_granted('ROLE_ADMIN') %}<option value="audit">Audit administratif</option>{% endif %}</select></form></div>
     <div class="table-responsive"><table class="table app-table"><thead data-table-head></thead><tbody data-table><tr><td><div class="skeleton-line"></div></td></tr></tbody></table></div>
     {% include 'partials/pagination.html.twig' %}
 </section>

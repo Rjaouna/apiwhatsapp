@@ -20,33 +20,31 @@
 <div class="app-shell" data-controller="workspace" data-page="{{ route }}" data-admin="{{ admin ? 'true' : 'false' }}">
     <a class="skip-link" href="#main">Aller au contenu</a>
     <aside class="sidebar" id="sidebar" aria-label="Menu principal">
-        <a class="brand" href="{{ path('app_dashboard') }}"><span class="brand-symbol"><i class="bi bi-chat-dots-fill" aria-hidden="true"></i></span><span class="sidebar-label"><strong>Hopic</strong><small>WhatsApp Business</small></span></a>
-        <div class="sidebar-body">
+        <a class="brand" href="{{ path('app_dashboard') }}" aria-label="Hopic, vue d’ensemble"><span class="brand-symbol"><i class="bi bi-chat-dots-fill" aria-hidden="true"></i></span><span class="sidebar-label"><strong>Hopic</strong><small>WhatsApp Business</small></span></a>
+        <nav class="sidebar-body" aria-label="Navigation Hopic">
             {% set nav = {
                 'Espace de travail': {
                     'app_dashboard': ['Vue d’ensemble', 'grid-1x2'],
                     'app_inbox': ['Messagerie', 'chat-left-text'],
                     'app_contacts': ['Contacts', 'people']
                 },
+                'Configuration': (admin ? {
+                    'app_catalog': ['Base de données', 'database'],
+                    'app_assistant': ['Agent IA', 'stars']
+                } : {})|merge({'app_settings': ['Paramètres WhatsApp', 'gear']}),
                 'Supervision': {
                     'app_events': ['Événements', 'activity'],
-                    'app_logs': ['Journaux', 'journal-text'],
-                    'app_settings': ['Paramètres WhatsApp', 'gear']
-                }
+                    'app_logs': ['Journaux', 'journal-text']
+                }|merge(admin ? {'app_admin': ['Administration', 'shield-lock']} : {})
             } %}
             {% for section, links in nav %}
                 <div class="nav-group"><p class="nav-caption sidebar-label">{{ section }}</p>
                 {% for name, item in links %}
-                    <a class="nav-item {{ route == name ? 'active' : '' }}" href="{{ path(name) }}" title="{{ item[0] }}"{% if route == name %} aria-current="page"{% endif %}><i class="bi bi-{{ item[1] }}" aria-hidden="true"></i><span class="sidebar-label">{{ item[0] }}</span></a>
+                    <a class="nav-item {{ route == name ? 'active' : '' }}" href="{{ path(name) }}" title="{{ item[0] }}" aria-label="{{ item[0] }}"{% if route == name %} aria-current="page"{% endif %}><i class="bi bi-{{ item[1] }}" aria-hidden="true"></i><span class="sidebar-label">{{ item[0] }}</span></a>
                 {% endfor %}
-                {% if section == 'Supervision' and admin %}
-                    {% for name, item in {'app_catalog': ['Base de données', 'database'], 'app_assistant': ['Agent IA', 'stars'], 'app_admin': ['Administration', 'shield-lock']} %}
-                        <a class="nav-item {{ route == name ? 'active' : '' }}" href="{{ path(name) }}" title="{{ item[0] }}"{% if route == name %} aria-current="page"{% endif %}><i class="bi bi-{{ item[1] }}" aria-hidden="true"></i><span class="sidebar-label">{{ item[0] }}</span></a>
-                    {% endfor %}
-                {% endif %}
                 </div>
             {% endfor %}
-        </div>
+        </nav>
         <div class="sidebar-foot">
             <span class="profile-avatar">{{ app.user.name|slice(0, 1)|upper }}</span>
             <span class="sidebar-label profile-name"><strong>{{ app.user.name }}</strong><small>{{ admin ? 'Administrateur' : 'Collaborateur' }}</small></span>

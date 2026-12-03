@@ -55,9 +55,9 @@ const states = {
     success: ['Réussi', 'success'], error: ['Erreur', 'failed'], archived: ['Archivée', 'neutral'],
 };
 
-export function badge(value) {
+export function badge(value, label) {
     const [text, style] = states[value] ?? [value || '—', 'neutral'];
-    return node('span', text, { class: 'status-badge status-' + style });
+    return node('span', label ?? text, { class: 'status-badge status-' + style });
 }
 
 export const statusLabel = value => states[value]?.[0] ?? value;
@@ -103,7 +103,9 @@ export function detailGrid(entries) {
     const list = node('dl', null, { class: 'detail-grid' });
     for (const [name, value] of entries) {
         const group = node('div');
-        group.append(node('dt', name), node('dd', value ?? '—'));
+        const detail = node('dd');
+        detail.append(value instanceof Node ? value : String(value ?? '—'));
+        group.append(node('dt', name), detail);
         list.append(group);
     }
     return list;
