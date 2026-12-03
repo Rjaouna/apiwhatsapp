@@ -41,6 +41,15 @@ final readonly class ConversationActions
         });
     }
 
+    public function pauseAssistant(int $id, int $actor, bool $paused): void
+    {
+        $this->conversations->get($id);
+        $this->db->transactional(function () use ($id, $actor, $paused): void {
+            $this->db->update('conversation', ['mode' => $paused ? 'human' : 'manual'], ['id' => $id]);
+            $this->operations->audit($actor, 'assistant.conversation', 'conversation:'.$id, ['paused' => $paused]);
+        });
+    }
+
     public function acknowledge(int $id, int $through): void
     {
         $this->conversations->get($id);

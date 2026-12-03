@@ -86,6 +86,11 @@ export class Inbox {
         const open = chat.last_inbound_at && new Date(chat.last_inbound_at.replace(' ', 'T') + 'Z').valueOf() > Date.now() - 86400000;
         this.windowOpen = !!open;
         one('[data-thread-window]').textContent = open ? 'Fenêtre de service ouverte' : 'Modèle approuvé requis';
+        const assistant = one('[data-command="conversation-assistant"]');
+        const paused = chat.mode === 'human';
+        assistant.hidden = !this.data.assistantEnabled;
+        assistant.textContent = paused ? 'Réactiver' : 'Reprendre la main';
+        one('[data-conversation-assistant]').textContent = this.data.assistantEnabled ? (paused ? 'En pause' : 'Activé') : 'Désactivé';
         one('[data-command="read"]').disabled = !+chat.unread;
         one('[data-thread]').hidden = false;
         one('[data-inbox-empty]').hidden = true;
@@ -194,6 +199,20 @@ export class Inbox {
     async read() {
         const last = this.data?.messages.rows.at(-1)?.id;
         if (last) await api('/api/conversations/' + this.id + '/read', {method: 'POST', body: {through: Number(last)}});
+    }
+
+    async toggleAssistant() {
+        const id = this.id;
+        const paused = this.data.conversation.mode !== 'human';
+        const control = one('[data-command="conversation-assistant"]');
+        control.disabled = true;
+        try {
+            await api('/api/conversations/' + id + '/assistant', {method: 'PUT', body: {paused}});
+            if (id === this.id) await this.open(id, true);
+            this.workspace.toast(paused ? 'Vous avez repris la main.' : 'Agent IA réactivé pour la conversation.');
+        } finally {
+            control.disabled = false;
+        }
     }
 
     async submit(form) {

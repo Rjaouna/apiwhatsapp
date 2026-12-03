@@ -6,4 +6,9 @@ services:
             - '@App\Tests\NoExternalRequests'
     App\Tests\NoExternalRequests:
         class: App\Tests\NoExternalRequests
+    app.openai_http_client:
+        class: Symfony\Component\HttpClient\MockHttpClient
+        public: true
+        arguments:
+            - '@App\Tests\NoExternalRequests'
 

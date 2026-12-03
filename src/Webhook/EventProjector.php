@@ -2,10 +2,13 @@
 
 namespace App\Webhook;
 
+use App\Assistant\AgentSettings;
+use App\Message\ReplyWithAssistant;
 use App\Repository\ConversationRepository;
 use App\WhatsApp\DeliveryProjector;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Symfony\Component\Messenger\MessageBusInterface;
 
 final readonly class EventProjector
 {
@@ -13,6 +16,8 @@ final readonly class EventProjector
         private Connection $db,
         private ConversationRepository $conversations,
         private DeliveryProjector $deliveries,
+        private AgentSettings $assistant,
+        private MessageBusInterface $bus,
     ) {}
 
     public function project(array $event, array $payload): bool
@@ -57,7 +62,12 @@ final readonly class EventProjector
         } catch (UniqueConstraintViolationException) {
             return true;
         }
-        $this->conversations->touch($conversation, (int) $this->db->lastInsertId(), $at, true, $occurredAt);
+        $inbound = (int) $this->db->lastInsertId();
+        $this->conversations->touch($conversation, $inbound, $at, true, $occurredAt);
+        if ($type === 'text' && $occurredAt !== null && $this->assistant->enabledFor($received)
+            && $this->conversations->canAutoReply($conversation, $inbound)) {
+            $this->bus->dispatch(new ReplyWithAssistant((int) $event['id']));
+        }
 
         return true;
     }

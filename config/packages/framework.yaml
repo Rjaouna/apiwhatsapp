@@ -43,6 +43,7 @@ framework:
                 serializer: App\Webhook\WebhookJobSerializer
         routing:
             App\Message\ProcessWebhook: webhook
+            App\Message\ReplyWithAssistant: webhook
 when@test:
     framework:
         test: true

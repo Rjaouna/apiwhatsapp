@@ -20,10 +20,20 @@ services:
     App\Webhook\PayloadCipher:
         arguments:
             $encodedKey: '%env(WEBHOOK_DATA_KEY)%'
+    app.agent_cipher:
+        class: App\Webhook\PayloadCipher
+        arguments:
+            $encodedKey: '%env(AGENT_CONFIG_KEY)%'
+    App\Integration\StockCatalog: '@App\Catalog\CsvStock'
+    App\Integration\StockSynchronizer: '@App\Catalog\CsvStock'
+    App\Integration\ConversationAssistant: '@App\Assistant\CatalogAssistant'
     App\Command\RetentionCommand:
         arguments:
             $retentionDays: '%env(int:DATA_RETENTION_DAYS)%'
     app.meta_http_client:
+        class: Symfony\Contracts\HttpClient\HttpClientInterface
+        factory: ['Symfony\Component\HttpClient\HttpClient', 'create']
+    app.openai_http_client:
         class: Symfony\Contracts\HttpClient\HttpClientInterface
         factory: ['Symfony\Component\HttpClient\HttpClient', 'create']
 

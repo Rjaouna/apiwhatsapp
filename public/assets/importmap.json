@@ -4,7 +4,7 @@
         "type": "js"
     },
     "\/assets\/controllers\/workspace_controller.js": {
-        "path": "\/assets\/controllers\/workspace_controller-jscoLYH.js",
+        "path": "\/assets\/controllers\/workspace_controller-k_U49n7.js",
         "type": "js"
     },
     "\/assets\/ui.js": {
@@ -16,7 +16,7 @@
         "type": "js"
     },
     "\/assets\/inbox.js": {
-        "path": "\/assets\/inbox-iEAUSgg.js",
+        "path": "\/assets\/inbox-yVTmGwY.js",
         "type": "js"
     },
     "\/assets\/list-pages.js": {
@@ -24,7 +24,11 @@
         "type": "js"
     },
     "\/assets\/settings.js": {
-        "path": "\/assets\/settings-z643uIL.js",
+        "path": "\/assets\/settings-w7xYkqS.js",
+        "type": "js"
+    },
+    "\/assets\/automation.js": {
+        "path": "\/assets\/automation-L1T0dpQ.js",
         "type": "js"
     },
     "\/assets\/controllers\/login_controller.js": {

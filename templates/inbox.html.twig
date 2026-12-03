@@ -51,7 +51,7 @@
                 <label>Statut<select class="form-select" name="status"><option value="active">Active</option><option value="archived">Archivée</option></select></label>
                 <button class="btn btn-outline-secondary btn-sm align-self-start" type="submit">Enregistrer</button>
             </form>
-            <div class="ai-setting"><span><i class="bi bi-stars" aria-hidden="true"></i> Agent IA <small>Indisponible</small></span><div class="form-check form-switch"><input class="form-check-input" type="checkbox" aria-label="Agent IA indisponible" disabled></div></div>
+            <div class="ai-setting"><span><i class="bi bi-stars" aria-hidden="true"></i> Agent IA <small data-conversation-assistant></small></span><button type="button" class="btn btn-outline-secondary btn-sm" data-command="conversation-assistant" hidden></button></div>
             <section class="notes-section"><h3>Notes internes</h3><div class="note-list" data-notes></div>
                 <form data-form="note" class="form-stack"><label class="sr-label" for="note">Note interne</label><textarea class="form-control" id="note" name="body" rows="2" maxlength="4000" placeholder="Ajouter une note…" required></textarea><button class="btn btn-outline-secondary btn-sm align-self-start" type="submit">Ajouter</button></form>
             </section>

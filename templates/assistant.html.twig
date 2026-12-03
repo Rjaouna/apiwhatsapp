@@ -1,0 +1,33 @@
+{% extends 'base.html.twig' %}
+{% block title %}Agent IA · Hopic{% endblock %}
+{% block breadcrumb %}Agent IA{% endblock %}
+{% block content %}
+<div class="page-heading"><h1>Agent IA</h1><p>Configurez les réponses automatiques aux messages texte WhatsApp.</p></div>
+<div class="settings-grid">
+    <section class="panel settings-panel">
+        <div class="panel-heading"><h2>Connexion OpenAI</h2><span class="metric-icon tone-blue"><i class="bi bi-stars" aria-hidden="true"></i></span></div>
+        <form class="panel-content" data-form="automation" autocomplete="off">
+            <fieldset class="form-stack" disabled>
+                <label>Clé API OpenAI<input class="form-control" type="password" name="key" maxlength="512" autocomplete="new-password" aria-describedby="assistant-key-help"></label>
+                <p class="muted small mb-0" id="assistant-key-help" data-assistant-key></p>
+                <label>Modèle<input class="form-control" name="model" maxlength="120" required></label>
+                <label>Consignes commerciales<textarea class="form-control" name="instructions" rows="4" maxlength="4000" placeholder="Horaires, langues, conditions de vente…"></textarea></label>
+                <label class="form-check form-switch"><input class="form-check-input" type="checkbox" name="enabled"> Activer les réponses automatiques</label>
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                    <button class="btn btn-primary" type="submit">Enregistrer</button>
+                    <button class="btn btn-outline-secondary" type="button" data-command="test-assistant" disabled>Tester OpenAI</button>
+                </div>
+            </fieldset>
+            <p class="small mt-3 mb-0" data-automation-feedback role="status" hidden></p>
+        </form>
+    </section>
+    <section class="panel settings-panel align-self-start">
+        <div class="panel-heading"><h2>Réponses WhatsApp</h2><span class="metric-icon tone-green"><i class="bi bi-whatsapp" aria-hidden="true"></i></span></div>
+        <dl class="health-list"><div><dt>Agent</dt><dd data-assistant-status>—</dd></div></dl>
+        <div class="panel-content pt-0">
+            <p class="muted small" data-assistant-storage hidden>Renseignez <code>AGENT_CONFIG_KEY</code> sur le serveur pour enregistrer la clé API sous forme chiffrée.</p>
+            <p class="muted small mb-0">L’agent utilise les échanges texte récents et les articles du catalogue. Vous pouvez reprendre la main dans chaque conversation.</p>
+        </div>
+    </section>
+</div>
+{% endblock %}

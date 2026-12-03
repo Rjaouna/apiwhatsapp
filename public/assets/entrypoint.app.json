@@ -6,5 +6,6 @@
     "\/assets\/dashboard.js",
     "\/assets\/inbox.js",
     "\/assets\/list-pages.js",
-    "\/assets\/settings.js"
+    "\/assets\/settings.js",
+    "\/assets\/automation.js"
 ]

@@ -1,0 +1,31 @@
+{% extends 'base.html.twig' %}
+{% block title %}Base de données · Hopic{% endblock %}
+{% block breadcrumb %}Base de données{% endblock %}
+{% block content %}
+<div class="page-heading"><h1>Base de données</h1><p>Importez le catalogue de pièces utilisé par l’agent IA.</p></div>
+<div class="settings-grid">
+    <section class="panel settings-panel">
+        <div class="panel-heading"><h2>Fichier CSV</h2><span class="metric-icon tone-blue"><i class="bi bi-filetype-csv" aria-hidden="true"></i></span></div>
+        <form class="panel-content" data-form="automation" autocomplete="off">
+            <fieldset class="form-stack" disabled>
+                <label for="catalog-path">Chemin du fichier sur le serveur</label>
+                <input class="form-control" id="catalog-path" name="path" placeholder="/chemin/vers/stock.csv" maxlength="1024" aria-describedby="catalog-help" required>
+                <p class="muted small mb-0" id="catalog-help">Enregistrez le chemin, puis cliquez sur Mettre à jour après chaque remplacement du fichier.</p>
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                    <button class="btn btn-outline-secondary" type="submit">Enregistrer</button>
+                    <button class="btn btn-primary" type="button" data-command="import-catalog" disabled><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Mettre à jour</button>
+                </div>
+            </fieldset>
+            <p class="small mt-3 mb-0" data-automation-feedback role="status" hidden></p>
+        </form>
+    </section>
+    <section class="panel settings-panel">
+        <div class="panel-heading"><h2>Catalogue actif</h2><span class="metric-icon tone-green"><i class="bi bi-database" aria-hidden="true"></i></span></div>
+        <dl class="health-list">
+            <div><dt>Articles</dt><dd data-stock-count>—</dd></div>
+            <div><dt>Dernière mise à jour</dt><dd data-stock-date>—</dd></div>
+        </dl>
+        <div class="panel-content pt-0"><p class="muted small mb-2" data-stock-source hidden></p><p class="muted small mb-0">Colonnes requises&nbsp;: référence, désignation, prix, quantité. La marque et la devise sont facultatives. Devise par défaut&nbsp;: MAD.</p></div>
+    </section>
+</div>
+{% endblock %}

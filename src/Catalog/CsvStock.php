@@ -1,0 +1,199 @@
+<?php
+
+namespace App\Catalog;
+
+use App\Integration\StockCatalog;
+use App\Integration\StockSynchronizer;
+use App\Repository\OperationsRepository;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+
+final readonly class CsvStock implements StockCatalog, StockSynchronizer
+{
+    private const SOURCE = 'stock.path';
+    private const IMPORT = 'stock.import';
+
+    public function __construct(private Connection $db, private OperationsRepository $operations) {}
+
+    public function savePath(string $path): void
+    {
+        if (!preg_match('~^(?:[a-z]:[/\\\\]|/(?!/))~i', $path) || str_contains($path, "\0")
+            || strtolower(pathinfo($path, PATHINFO_EXTENSION)) !== 'csv') {
+            throw new \DomainException('Indiquez le chemin absolu d’un fichier CSV sur le serveur.');
+        }
+        $this->operations->saveSetting(self::SOURCE, $path, 'Chemin du fichier CSV du catalogue');
+    }
+
+    public function status(): array
+    {
+        $import = $this->lastImport();
+
+        return [
+            'path' => $this->operations->setting(self::SOURCE) ?? '',
+            'importedPath' => $import['path'] ?? null,
+            'importedAt' => $import['at'] ?? null,
+            'count' => $import['count'] ?? 0,
+        ];
+    }
+
+    public function synchronize(): void
+    {
+        $this->db->transactional(function (): void {
+            $path = $this->operations->setting(self::SOURCE, lock: true);
+            $file = $path === null ? false : realpath($path);
+            if ($file === false || !is_file($file) || !is_readable($file) || false === ($stream = @fopen($file, 'rb'))) {
+                throw new \DomainException('Le fichier CSV enregistré est introuvable ou illisible par PHP.');
+            }
+            try {
+                $firstLine = fgets($stream);
+                if ($firstLine === false) {
+                    throw new \DomainException('Le fichier CSV est vide.');
+                }
+                $firstLine = preg_replace('/^\xEF\xBB\xBF/', '', $firstLine);
+                [$delimiter, $columns] = $this->columns($firstLine);
+                $this->db->executeStatement('DELETE FROM stock_item');
+
+                $count = 0;
+                $line = 1;
+                $batch = [];
+                $first = 2;
+                while (($row = fgetcsv($stream, null, $delimiter, '"', '')) !== false) {
+                    ++$line;
+                    if ($row === [null]) {
+                        continue;
+                    }
+                    if (!$batch) {
+                        $first = $line;
+                    }
+                    $batch[] = $this->item($row, $columns, $line);
+                    ++$count;
+                    if (count($batch) === 200) {
+                        $this->insert($batch, $first, $line);
+                        $batch = [];
+                    }
+                }
+                if (!feof($stream)) {
+                    throw new \DomainException('La lecture du fichier CSV a été interrompue.');
+                }
+                if ($batch) {
+                    $this->insert($batch, $first, $line);
+                }
+                $this->operations->saveSetting(self::IMPORT,
+                    json_encode(['path' => $path, 'count' => $count, 'at' => gmdate('Y-m-d H:i:s')], JSON_THROW_ON_ERROR),
+                    'Dernier import réussi du catalogue',
+                );
+            } finally {
+                fclose($stream);
+            }
+        });
+    }
+
+    public function search(string $query): iterable
+    {
+        preg_match_all('/[\pL\pN]+(?:[._-][\pL\pN]+)*/u', mb_strtolower($query), $matches);
+        $stop = ['de', 'du', 'des', 'le', 'la', 'les', 'un', 'une', 'et', 'en', 'pour', 'avec', 'sur', 'est', 'vous', 'mon', 'ma', 'me', 'par', 'prix', 'pièce', 'pièces', 'stock', 'bonjour', 'merci', 'cherche', 'avez', 'référence', 'disponible'];
+        $terms = array_slice(array_values(array_unique(array_filter($matches[0] ?? [], static fn (string $word): bool =>
+            mb_strlen($word) >= 2 && mb_strlen($word) <= 100 && !in_array($word, $stop, true),
+        ))), 0, 12);
+        if (!$terms) {
+            return [];
+        }
+
+        $exact = implode(',', array_fill(0, count($terms), '?'));
+        $clause = "CASE WHEN CONCAT_WS(' ', reference, brand, label) LIKE ? ESCAPE '!' THEN 1 ELSE 0 END";
+        $score = implode(' + ', array_fill(0, count($terms), $clause));
+
+        return $this->db->fetchAllAssociative(
+            "SELECT reference, brand, label, price_minor AS priceMinor, currency, quantity,
+                    CASE WHEN reference IN ($exact) THEN 100 ELSE 0 END + $score AS relevance
+             FROM stock_item HAVING relevance > 0 ORDER BY relevance DESC, reference, brand LIMIT 8",
+            array_merge($terms, array_map(static fn (string $term): string => '%'.str_replace('_', '!_', $term).'%', $terms)),
+        );
+    }
+
+    public function lastSuccessfulSync(): ?\DateTimeImmutable
+    {
+        $at = $this->lastImport()['at'] ?? null;
+
+        return $at === null ? null : new \DateTimeImmutable($at, new \DateTimeZone('UTC'));
+    }
+
+    private function lastImport(): array
+    {
+        $value = $this->operations->setting(self::IMPORT);
+
+        return $value === null ? [] : json_decode($value, true, 16, JSON_THROW_ON_ERROR);
+    }
+
+    private function columns(string $line): array
+    {
+        $aliases = [
+            'reference' => ['reference', 'ref', 'sku', 'codearticle', 'referencearticle', 'refarticle', 'productreference', 'partnumber'],
+            'label' => ['designation', 'libelle', 'nom', 'name', 'label', 'produit', 'description', 'productname', 'intitule', 'nomduproduit'],
+            'brand' => ['marque', 'brand', 'fabricant', 'manufacturer'],
+            'price' => ['prix', 'price', 'prixttc', 'unitprice', 'prixvente', 'prixdevente', 'prixunitaire'],
+            'quantity' => ['stock', 'quantite', 'qty', 'quantity', 'quantitestock', 'stockqty', 'quantitedisponible', 'qte'],
+            'currency' => ['devise', 'currency'],
+        ];
+        foreach ([';', ',', "\t"] as $delimiter) {
+            $map = [];
+            foreach (str_getcsv($line, $delimiter, '"', '') as $index => $column) {
+                $column = mb_strtolower($this->encoding($column ?? ''));
+                $column = strtr($column, ['é' => 'e', 'è' => 'e', 'ê' => 'e', 'à' => 'a', 'û' => 'u']);
+                $column = preg_replace('/[^a-z0-9]/', '', $column);
+                foreach ($aliases as $field => $names) {
+                    if (in_array($column, $names, true)) {
+                        $map[$field] ??= $index;
+                    }
+                }
+            }
+            if (isset($map['reference'], $map['label'], $map['price'], $map['quantity'])) {
+                return [$delimiter, $map];
+            }
+        }
+
+        throw new \DomainException('En-têtes CSV requis : référence, désignation, prix et quantité.');
+    }
+
+    private function item(array $row, array $columns, int $line): array
+    {
+        $values = [];
+        foreach ($columns as $field => $index) {
+            $values[$field] = trim($this->encoding($row[$index] ?? ''));
+        }
+        $brand = $values['brand'] ?? '';
+        $currency = strtoupper(($values['currency'] ?? '') ?: 'MAD');
+        $amount = str_replace([' ', "\u{00A0}", "\u{202F}", ','], ['', '', '', '.'], $values['price']);
+        if ($values['reference'] === '' || $values['label'] === '' || mb_strlen($values['reference']) > 100
+            || mb_strlen($brand) > 100 || mb_strlen($values['label']) > 255 || !preg_match('/^[A-Z]{3}$/D', $currency)
+            || !preg_match('/^(\d{1,8})(?:\.(\d{1,2}))?$/D', $amount, $price)
+            || !preg_match('/^\d{1,10}$/D', $values['quantity'])
+            || str_contains(implode($values), "\0")) {
+            throw new \DomainException('Enregistrement CSV '.$line.' invalide. Vérifiez la référence, la désignation, le prix et la quantité.');
+        }
+        $minor = (int) $price[1] * 100 + (int) str_pad($price[2] ?? '', 2, '0');
+        if ($minor > 2147483647 || (int) $values['quantity'] > 2147483647) {
+            throw new \DomainException('Prix ou quantité hors limites à l’enregistrement CSV '.$line.'.');
+        }
+
+        return [$values['reference'], $brand, $values['label'], $minor, $currency, (int) $values['quantity']];
+    }
+
+    private function encoding(string $value): string
+    {
+        return mb_check_encoding($value, 'UTF-8') ? $value : mb_convert_encoding($value, 'UTF-8', 'Windows-1252');
+    }
+
+    private function insert(array $batch, int $first, int $last): void
+    {
+        try {
+            $this->db->executeStatement(
+                'INSERT INTO stock_item (reference, brand, label, price_minor, currency, quantity) VALUES '
+                .implode(',', array_fill(0, count($batch), '(?, ?, ?, ?, ?, ?)')),
+                array_merge(...$batch),
+            );
+        } catch (UniqueConstraintViolationException) {
+            throw new \DomainException(sprintf('Référence et marque en double. Vérifiez les enregistrements CSV %d à %d.', $first, $last));
+        }
+    }
+}

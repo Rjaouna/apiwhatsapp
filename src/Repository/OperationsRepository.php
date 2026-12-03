@@ -16,9 +16,9 @@ final readonly class OperationsRepository
         ]);
     }
 
-    public function setting(string $key): ?string
+    public function setting(string $key, bool $lock = false): ?string
     {
-        $value = $this->db->fetchOne('SELECT setting_value FROM application_setting WHERE setting_key = ?', [$key]);
+        $value = $this->db->fetchOne('SELECT setting_value FROM application_setting WHERE setting_key = ?'.($lock ? ' FOR UPDATE' : ''), [$key]);
 
         return $value === false ? null : $value;
     }

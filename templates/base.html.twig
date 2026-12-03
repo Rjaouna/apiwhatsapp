@@ -40,7 +40,9 @@
                     <a class="nav-item {{ route == name ? 'active' : '' }}" href="{{ path(name) }}" title="{{ item[0] }}"{% if route == name %} aria-current="page"{% endif %}><i class="bi bi-{{ item[1] }}" aria-hidden="true"></i><span class="sidebar-label">{{ item[0] }}</span></a>
                 {% endfor %}
                 {% if section == 'Supervision' and admin %}
-                    <a class="nav-item {{ route == 'app_admin' ? 'active' : '' }}" href="{{ path('app_admin') }}" title="Administration"{% if route == 'app_admin' %} aria-current="page"{% endif %}><i class="bi bi-shield-lock" aria-hidden="true"></i><span class="sidebar-label">Administration</span></a>
+                    {% for name, item in {'app_catalog': ['Base de données', 'database'], 'app_assistant': ['Agent IA', 'stars'], 'app_admin': ['Administration', 'shield-lock']} %}
+                        <a class="nav-item {{ route == name ? 'active' : '' }}" href="{{ path(name) }}" title="{{ item[0] }}"{% if route == name %} aria-current="page"{% endif %}><i class="bi bi-{{ item[1] }}" aria-hidden="true"></i><span class="sidebar-label">{{ item[0] }}</span></a>
+                    {% endfor %}
                 {% endif %}
                 </div>
             {% endfor %}

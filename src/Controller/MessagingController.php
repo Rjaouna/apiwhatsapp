@@ -2,6 +2,7 @@
 
 namespace App\Controller;
 
+use App\Assistant\AgentSettings;
 use App\Http\ApiInput;
 use App\Messaging\ConversationActions;
 use App\Messaging\OutgoingMessages;
@@ -41,7 +42,7 @@ final class MessagingController extends AbstractController
     }
 
     #[Route('/{id<\d+>}', methods: ['GET'])]
-    public function detail(int $id, Request $request): JsonResponse
+    public function detail(int $id, Request $request, AgentSettings $assistant): JsonResponse
     {
         $conversation = $this->conversations->get($id);
         $before = $request->query->getInt('before') ?: null;
@@ -49,9 +50,23 @@ final class MessagingController extends AbstractController
         if ($before === null) {
             $response['notes'] = $this->conversations->notes($id);
             $response['agents'] = $this->actions->agents();
+            $response['assistantEnabled'] = $assistant->status()['enabled'];
         }
 
         return $this->json($response);
+    }
+
+    #[Route('/{id<\d+>}/assistant', methods: ['PUT'])]
+    public function conversationAssistant(int $id, Request $request): JsonResponse
+    {
+        $actor = $this->guard->check($request);
+        $paused = $this->input->data($request)['paused'] ?? null;
+        if (!is_bool($paused)) {
+            throw new UnprocessableEntityHttpException('Mode de réponse invalide.');
+        }
+        $this->actions->pauseAssistant($id, $actor->getId(), $paused);
+
+        return $this->json(['paused' => $paused]);
     }
 
     #[Route('/{id<\d+>}', methods: ['PATCH'])]

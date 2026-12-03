@@ -25,7 +25,7 @@ final readonly class OutgoingMessages
         private DeliveryProjector $deliveries,
     ) {}
 
-    public function send(int $conversation, int $actor, SendMessageInput $input, ?UploadedFile $upload = null): array
+    public function send(int $conversation, ?int $actor, SendMessageInput $input, ?UploadedFile $upload = null, ?int $replyTo = null): array
     {
         if ($replay = $this->existing($conversation, $input->key)) {
             return $replay;
@@ -65,9 +65,12 @@ final readonly class OutgoingMessages
         // Reserve an immutable operation before starting any request that can send a message.
         $at = gmdate('Y-m-d H:i:s');
         try {
-            $id = $this->db->transactional(function () use ($conversation, $actor, $input, $body, $media, $at, $requiresConsent): int {
+            $id = $this->db->transactional(function () use ($conversation, $actor, $input, $body, $media, $at, $requiresConsent, $replyTo): int {
                 if (!$this->db->fetchOne('SELECT id FROM conversation WHERE id = ? FOR UPDATE', [$conversation])) {
                     throw new NotFoundHttpException('Conversation introuvable.');
+                }
+                if ($replyTo !== null && !$this->conversations->canAutoReply($conversation, $replyTo)) {
+                    throw new \DomainException('La conversation ne permet plus cette réponse automatique.');
                 }
                 $this->db->insert('whats_app_message', [
                     'conversation_id' => $conversation, 'request_key' => $input->key, 'direction' => 'outbound',
@@ -75,7 +78,8 @@ final readonly class OutgoingMessages
                 ]);
                 $id = (int) $this->db->lastInsertId();
                 $this->conversations->touch($conversation, $id, $at, false);
-                $this->operations->audit($actor, 'message.send', 'message:'.$id, ['opt_in_confirmed' => $requiresConsent && $input->optInConfirmed]);
+                $this->operations->audit($actor, $replyTo === null ? 'message.send' : 'assistant.send', 'message:'.$id,
+                    ['opt_in_confirmed' => $requiresConsent && $input->optInConfirmed]);
 
                 return $id;
             });

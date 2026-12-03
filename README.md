@@ -81,6 +81,21 @@ Dans **Paramètres WhatsApp**, **Tester le webhook local** vérifie que Hopic re
 
 Pour les clients réels, configurez le numéro d’entreprise, son inscription, l’accès à l’actif WhatsApp et un jeton adapté à la production. Vérifiez dans le tableau de bord Meta les exigences d’accès avancé, de publication, d’examen et de vérification d’entreprise applicables à votre compte et à vos destinataires. Le numéro de test et les jetons temporaires ont des restrictions propres à l’environnement de développement. [Documentation officielle WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview)
 
+## Catalogue CSV et agent IA
+
+1. Dans **Base de données**, enregistrez le chemin absolu du CSV sur le serveur, accessible à PHP, puis cliquez sur **Mettre à jour**. Déposez le fichier en dehors de `public/`. Remplacez-le avant chaque nouvel import.
+2. Utilisez les en-têtes `reference`, `designation`, `prix`, `quantite`. Les en-têtes `marque` et `devise` sont facultatifs. Le fichier accepte UTF-8 ou Windows-1252, les points-virgules, virgules ou tabulations et les prix en unités de devise sur deux décimales au plus. Une devise absente vaut `MAD`. Les références sont uniques par marque. Un import en erreur conserve le dernier catalogue valide.
+3. Générez une clé de stockage indépendante avec `php -r 'echo base64_encode(random_bytes(32)), PHP_EOL;'` et renseignez `AGENT_CONFIG_KEY` dans `.env.local` de production. Conservez cette clé avec les secrets serveur afin de pouvoir relire la clé API OpenAI stockée sous forme chiffrée.
+4. Dans **Agent IA**, enregistrez la clé API OpenAI, le modèle et les consignes commerciales. Cliquez sur **Tester OpenAI**, puis activez et enregistrez les réponses automatiques. Utilisez un modèle compatible avec les sorties structurées de la Responses API. Le modèle proposé est `gpt-4.1-mini`. Le test utilise un échange fictif.
+5. Lancez le worker `webhook` et envoyez un nouveau message texte au numéro WhatsApp. L’agent répond dans la fenêtre de service avec le contexte texte récent et les articles pertinents du catalogue. **Reprendre la main** suspend l’agent pour la conversation sélectionnée. **Réactiver** lui permet de répondre aux prochains messages.
+
+```csv
+reference;designation;marque;prix;quantite;devise
+AB-123;Filtre à huile;Exemple;125,50;4;MAD
+```
+
+L’agent transmet à OpenAI le texte récent de la conversation et les articles correspondants pour générer la réponse. Les pièces jointes, le profil du contact, son identifiant et son numéro issus des champs WhatsApp ne font pas partie de cette requête. Le contenu saisi par le client peut inclure des informations personnelles. Les réponses WhatsApp réutilisent le service d’envoi de Hopic et les erreurs sont visibles dans les journaux du worker. Les tâches de réponse échouées se consultent avec `php bin/console --env=prod messenger:failed:show`.
+
 ## Déploiement
 
 Publiez le projet sur un serveur PHP relié à MariaDB ou MySQL. Définissez `APP_ENV=prod` et `APP_DEBUG=0` pour PHP HTTP et CLI. Injectez les secrets côté serveur. Si PHP-FPM efface les variables du processus, transmettez-les explicitement au pool ou utilisez un `.env.local` protégé en dehors de la racine publique.
@@ -164,7 +179,7 @@ php bin/console doctrine:schema:validate
 - **Messagerie et contacts** — projection idempotente, statuts de livraison monotones, réception de callbacks tardifs, envoi réservé par identifiant de requête, fenêtre de réponse, médias accessibles après authentification.
 - **Supervision** — agrégations SQL bornées par période, pagination serveur, tableaux et filtres AJAX, journaux d’API expurgés et piste d’audit des actions.
 - **Sécurité** — Symfony Security, `ROLE_ADMIN` et `ROLE_AGENT`, CSRF, limites de débit, en-têtes et contrôle de fichiers. Les agents accèdent à la boîte partagée. L’attribution facilite la répartition opérationnelle.
-- **Extensions** — `StockCatalog`, `StockSynchronizer` et `ConversationAssistant` définissent les interfaces futures. Le mode IA reste indisponible dans la messagerie.
+- **Catalogue et automatisation** — `CsvStock` importe et recherche les articles. `CatalogAssistant` prépare la réponse avec OpenAI. `ReplyHandler` traite les réponses automatiques dans la file `webhook`.
 
 Les résultats de recette, les limites et le plan d’évolution figurent dans [AUDIT.md](AUDIT.md).
 

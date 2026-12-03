@@ -48,6 +48,6 @@ Renseignez le jeton serveur, le secret d’application, le jeton de vérificatio
 
 ## Évolutions prévues
 
-1. **Stock CSV** — implémenter `StockSynchronizer` et `StockCatalog`. Récupérer le fichier de manière authentifiée toutes les dix minutes, valider son schéma puis publier le lot importé de façon transactionnelle. Indexer les références et les critères de recherche. Exposer le prix, le stock et la date de dernière synchronisation fiable.
-2. **OpenAI** — implémenter `ConversationAssistant` dans un handler séparé. Limiter la transmission de données, réserver la consultation des prix et stocks à des outils contrôlés, conserver le contexte utile et appliquer un budget. Ajouter la prise de relais par un collaborateur puis l’activation explicite par conversation après validation. Les coûts et volumes de jetons pourront être remontés au tableau de bord.
+1. **Stock CSV** — l’import AJAX manuel et transactionnel alimente le catalogue. Une récupération distante authentifiée et planifiée peut compléter cet import.
+2. **OpenAI** — un handler Messenger génère les réponses automatiques lorsque l’administrateur active l’agent. Les collaborateurs peuvent suspendre l’agent par conversation. Le suivi des coûts et des volumes de jetons reste une évolution possible.
 

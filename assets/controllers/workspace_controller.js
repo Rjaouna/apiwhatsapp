@@ -4,6 +4,7 @@ import { Dashboard } from '../dashboard.js';
 import { Inbox } from '../inbox.js';
 import { ListPages } from '../list-pages.js';
 import { Settings } from '../settings.js';
+import { Automation } from '../automation.js';
 
 export default class WorkspaceController extends Controller {
     connect() {
@@ -37,6 +38,8 @@ export default class WorkspaceController extends Controller {
             if (Number.isSafeInteger(id) && id > 0) this.inbox.open(id).catch(error => this.showError(error));
         } else if (this.page === 'app_settings') {
             this.settings = new Settings(this);
+        } else if (this.page === 'app_catalog' || this.page === 'app_assistant') {
+            this.automation = new Automation(this.page === 'app_catalog');
         } else {
             this.list = new ListPages(this);
             if (this.page === 'app_events') {
@@ -117,6 +120,8 @@ export default class WorkspaceController extends Controller {
                 this.poll(data.technical.refresh);
             } else if (this.settings) {
                 await this.settings.refresh(signal);
+            } else if (this.automation) {
+                await this.automation.refresh(signal);
             } else if (this.inbox) {
                 await this.inbox.refresh(params, quiet);
             } else {
@@ -257,6 +262,8 @@ export default class WorkspaceController extends Controller {
                 case 'copy-url': await this.settings.copy(); break;
                 case 'test-api': await this.settings.test(); break;
                 case 'test-webhook': await this.settings.testWebhook(); break;
+                case 'import-catalog': case 'test-assistant': await this.automation.runAction(); break;
+                case 'conversation-assistant': await this.inbox.toggleAssistant(); break;
             }
         } catch (error) {
             this.showError(error, true);
@@ -285,6 +292,7 @@ export default class WorkspaceController extends Controller {
             if (this.inbox) await this.inbox.submit(form);
             if (this.settings) await this.settings.submit(form);
             if (this.list) await this.list.submit(form);
+            if (this.automation) await this.automation.submit();
         } catch (error) {
             this.showError(error, true);
             if (this.inbox) await this.refresh(true);

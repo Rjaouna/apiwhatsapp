@@ -15,7 +15,7 @@ final class ApplicationSetting
     #[ORM\Column(length: 100, unique: true)]
     public string $settingKey;
 
-    #[ORM\Column(length: 255)]
+    #[ORM\Column(type: 'text', length: 65535)]
     public string $settingValue;
 
     #[ORM\Column(length: 255)]

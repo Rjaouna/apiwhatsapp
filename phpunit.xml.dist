@@ -10,6 +10,7 @@
         <env name="WHATSAPP_BUSINESS_ACCOUNT_ID" value="200" force="true"/>
         <env name="WHATSAPP_TEST_RECIPIENTS" value="33600000001" force="true"/>
         <env name="WEBHOOK_DATA_KEY" value="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" force="true"/>
+        <env name="AGENT_CONFIG_KEY" value="AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=" force="true"/>
     </php>
     <testsuites><testsuite name="Hopic"><directory>tests</directory></testsuite></testsuites>
 </phpunit>

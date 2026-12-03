@@ -4,6 +4,7 @@ namespace App\Tests;
 
 use App\Entity\User;
 use App\Message\ProcessWebhook;
+use App\Message\ReplyWithAssistant;
 use App\Security\Accounts;
 use App\Dto\UserInput;
 use Doctrine\DBAL\Connection;
@@ -37,9 +38,99 @@ final class HopicApplicationTest extends WebTestCase
         if (!is_string($dbName) || !preg_match('/^[a-zA-Z0-9_]+_(qa|test)$/D', $dbName)) {
             throw new \LogicException('Utilisez une base isolée dont le nom se termine par _qa ou _test.');
         }
-        foreach (['messenger_messages', 'webhook_event', 'delivery_receipt', 'whats_app_contact', 'api_request_log', 'audit_log', 'application_setting', 'app_user'] as $table) {
+        foreach (['messenger_messages', 'webhook_event', 'delivery_receipt', 'whats_app_contact', 'api_request_log', 'audit_log', 'application_setting', 'app_user', 'stock_item'] as $table) {
             $this->db->executeStatement('DELETE FROM '.$table);
         }
+    }
+
+    public function testCsvImportAndAutomaticReplyUseOneCatalogAndRespectHumanPause(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->client->request('GET', '/base-de-donnees');
+        self::assertSelectorTextContains('h1', 'Base de données');
+        $this->client->request('GET', '/agent-ia');
+        self::assertSelectorTextContains('h1', 'Agent IA');
+
+        $file = sys_get_temp_dir().DIRECTORY_SEPARATOR.'hopic-stock-'.bin2hex(random_bytes(6)).'.csv';
+        $headers = "\xEF\xBB\xBFReference;Désignation;Marque;Prix;Quantité\n";
+        try {
+            file_put_contents($file, $headers."AB-123;Filtre à huile;Hopic;125,50;4\n");
+            $this->write('PUT', '/api/catalog', ['path' => $file], $csrf);
+            self::assertResponseIsSuccessful();
+            $this->write('POST', '/api/catalog/import', [], $csrf);
+            self::assertResponseIsSuccessful();
+            self::assertSame(1, $this->json()['count']);
+            file_put_contents($file, $headers."AB-222;Filtre à air;Hopic;30;5\nAB-333;Pièce;Hopic;prix invalide;2\n");
+            $this->write('POST', '/api/catalog/import', [], $csrf);
+            self::assertResponseStatusCodeSame(422);
+            self::assertSame(['AB-123'], $this->db->fetchFirstColumn('SELECT reference FROM stock_item'));
+        } finally {
+            unlink($file);
+        }
+
+        $apiKey = 'sk-fake-key-for-local-test';
+        $config = ['model' => 'gpt-4.1-mini', 'instructions' => 'Vente de filtres.', 'enabled' => true];
+        $this->write('PUT', '/api/assistant', $config + ['key' => $apiKey], $csrf);
+        self::assertResponseIsSuccessful();
+        self::assertTrue($this->json()['hasKey']);
+        self::assertStringNotContainsString($apiKey, $this->client->getResponse()->getContent());
+        self::assertStringNotContainsString($apiKey, $this->db->fetchOne("SELECT setting_value FROM application_setting WHERE setting_key = 'assistant.config'"));
+        $this->write('PUT', '/api/assistant', $config + ['key' => ''], $csrf);
+        self::assertResponseIsSuccessful();
+
+        $openAiCalls = 0;
+        $openAiTests = 0;
+        self::getContainer()->set('app.openai_http_client', new MockHttpClient(function (string $method, string $url, array $options) use (&$openAiCalls, &$openAiTests): MockResponse {
+            self::assertSame('POST', $method);
+            self::assertSame('https://api.openai.com/v1/responses', $url);
+            $request = json_decode($options['body'], true, 16, JSON_THROW_ON_ERROR);
+            self::assertFalse($request['store']);
+            if ($request['input'][0]['content'] === 'Confirme la connexion.') {
+                ++$openAiTests;
+
+                return new MockResponse('{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{\"reply\":\"OK\",\"handoff\":false}"}]}]}');
+            }
+            ++$openAiCalls;
+            self::assertStringContainsString('AB-123', $request['input'][0]['content']);
+            self::assertStringContainsString('125.50', $request['input'][0]['content']);
+            self::assertStringNotContainsString('33600000001', json_encode($request['input']));
+
+            return new MockResponse(json_encode(['status' => 'completed', 'output' => [[
+                'type' => 'message', 'content' => [['type' => 'output_text', 'text' => '{"reply":"Le filtre est disponible à 125,50 MAD.","handoff":false}']],
+            ]]], JSON_THROW_ON_ERROR));
+        }));
+        $this->write('POST', '/api/assistant/test', [], $csrf);
+        self::assertResponseIsSuccessful();
+        self::assertSame(1, $openAiTests);
+        self::getContainer()->set('app.meta_http_client', new MockHttpClient(function (string $method, string $url, array $options): MockResponse {
+            self::assertSame('POST', $method);
+            self::assertStringEndsWith('/100/messages', $url);
+            self::assertSame('Le filtre est disponible à 125,50 MAD.', json_decode($options['body'], true)['text']['body']);
+
+            return new MockResponse('{"messages":[{"id":"wamid.assistant"}]}');
+        }));
+        $message = $this->message('wamid.ask-price');
+        $message['text']['body'] = 'Combien coûte la référence AB-123 ?';
+        $this->deliver($this->payload(['messages' => [$message]]));
+        self::assertResponseIsSuccessful();
+        $this->drain();
+        self::assertSame('sent', $this->db->fetchOne("SELECT status FROM whats_app_message WHERE direction = 'outbound'"));
+        $event = (int) $this->db->fetchOne("SELECT id FROM webhook_event WHERE external_id = 'wamid.ask-price'");
+        self::getContainer()->get(MessageBusInterface::class)->dispatch(new ReplyWithAssistant($event));
+        $this->drain();
+        self::assertSame(1, $openAiCalls);
+
+        $this->deliver($this->payload(['messages' => [$this->message('wamid.out-of-order', time() - 60)]]));
+        $this->drain();
+        self::assertSame(1, $openAiCalls);
+
+        $conversation = $this->db->fetchOne('SELECT id FROM conversation');
+        $this->write('PUT', '/api/conversations/'.$conversation.'/assistant', ['paused' => true], $csrf);
+        self::assertResponseIsSuccessful();
+        $this->deliver($this->payload(['messages' => [$this->message('wamid.paused')]]));
+        $this->drain();
+        self::assertSame(3, (int) $this->db->fetchOne("SELECT COUNT(*) FROM whats_app_message WHERE direction = 'inbound'"));
+        self::assertSame(1, $openAiCalls);
     }
 
     public function testChallengeExactlyAndInvalidToken(): void
@@ -201,7 +292,7 @@ final class HopicApplicationTest extends WebTestCase
     public function testPermissionsCsrfAndPageVisibility(): void
     {
         $this->client->catchExceptions(true);
-        foreach (['/api/dashboard', '/api/conversations', '/api/contacts', '/api/events', '/api/logs', '/api/settings/whatsapp', '/api/conversations/media/1'] as $path) {
+        foreach (['/api/dashboard', '/api/conversations', '/api/contacts', '/api/events', '/api/logs', '/api/settings/whatsapp', '/api/conversations/media/1', '/api/catalog', '/api/assistant'] as $path) {
             $this->client->request('GET', $path);
             self::assertResponseStatusCodeSame(401, $path);
         }
@@ -215,8 +306,10 @@ final class HopicApplicationTest extends WebTestCase
             $this->client->request('GET', $path);
             self::assertResponseIsSuccessful($path);
         }
-        $this->client->request('GET', '/administration');
-        self::assertResponseStatusCodeSame(403);
+        foreach (['/administration', '/base-de-donnees', '/agent-ia', '/api/catalog', '/api/assistant'] as $path) {
+            $this->client->request('GET', $path);
+            self::assertResponseStatusCodeSame(403, $path);
+        }
         $this->write('POST', '/api/events/export', [], $csrf);
         self::assertResponseStatusCodeSame(403);
         $this->write('POST', '/api/contacts', ['phone' => '+33600000001'], 'invalid-csrf');
@@ -478,7 +571,7 @@ final class HopicApplicationTest extends WebTestCase
             $found = false;
             foreach ($transport->get() as $envelope) {
                 $found = true;
-                self::assertInstanceOf(ProcessWebhook::class, $envelope->getMessage());
+                self::assertContains($envelope->getMessage()::class, [ProcessWebhook::class, ReplyWithAssistant::class]);
                 $bus->dispatch($envelope->with(new ReceivedStamp('webhook')));
                 $transport->ack($envelope);
             }
