@@ -51,7 +51,12 @@ final readonly class ConversationRepository
              LEFT JOIN app_user u ON u.id = c.assignee_id WHERE c.id = ?', [$id],
         );
 
-        return $row ?: throw new NotFoundHttpException('Conversation introuvable.');
+        if (!$row) {
+            throw new NotFoundHttpException('Conversation introuvable.');
+        }
+        unset($row['order_questionnaire']);
+
+        return $row;
     }
 
     public function list(string $search, string $status, int $page): array

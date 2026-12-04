@@ -50,6 +50,15 @@
                         </button>
                     </div>
                     <p class="inline-notice" data-order-mail-feedback role="status" hidden></p>
+                    <div class="form-stack">
+                        <div class="form-actions">
+                            <button class="btn btn-outline-secondary" type="button" data-command="add-order-question">
+                                <i class="bi bi-plus-lg" aria-hidden="true"></i> Ajouter une question
+                            </button>
+                        </div>
+                        <p class="field-hint">L’agent reformule ces questions et attend chaque réponse avant d’envoyer l’alerte.</p>
+                        <div class="form-stack" data-order-questions></div>
+                    </div>
                     <label>Objet du mail<input class="form-control" name="orderSubject" maxlength="160"></label>
                     <label>Texte du mail à l’équipe<textarea class="form-control" name="orderEmailBody" rows="3" maxlength="4000" aria-describedby="order-email-help"></textarea></label>
                     <p class="field-hint" id="order-email-help">Hopic ajoute la demande, les six derniers messages, le contact WhatsApp et le lien vers la conversation. Le dernier message apparaît en rouge.</p>

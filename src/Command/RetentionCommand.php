@@ -39,6 +39,10 @@ final class RetentionCommand extends Command
                 [gmdate('Y-m-d H:i:s', time() - 300)],
             );
             $this->db->executeStatement(
+                "UPDATE conversation SET order_questionnaire = NULL
+                 WHERE JSON_UNQUOTE(JSON_EXTRACT(order_questionnaire, '$.startedAt')) < ?", [$before],
+            );
+            $this->db->executeStatement(
                 "UPDATE conversation c JOIN whats_app_message m ON m.id = c.last_message
                  SET c.last_message = NULL, c.last_message_at = NULL, c.unread = 0 WHERE m.created_at < ?", [$before],
             );

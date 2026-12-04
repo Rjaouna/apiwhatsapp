@@ -16,6 +16,9 @@ final readonly class OpenAiClient
     public function respond(#[\SensitiveParameter] array $config, string $instructions, array $input): array
     {
         $fields = ['reply' => ['type' => ['string', 'null']], 'handoff' => ['type' => 'boolean']];
+        if ($config['orderQuestionnaire'] ?? false) {
+            $fields['questionStatus'] = ['type' => 'string', 'enum' => ['answered', 'clarify', 'cancelled']];
+        }
         $classifyOrder = $config['orderAlertsEnabled'] ?? false;
         if ($classifyOrder) {
             $fields['order'] = ['anyOf' => [
@@ -74,6 +77,7 @@ final readonly class OpenAiClient
                         'draft' => $draft === '' ? null : mb_substr($draft, 0, 4096),
                         'handoff' => $answer['handoff'],
                         'order' => $order,
+                        'questionStatus' => $answer['questionStatus'] ?? null,
                         'inputTokens' => (int) ($body['usage']['input_tokens'] ?? 0),
                         'outputTokens' => (int) ($body['usage']['output_tokens'] ?? 0),
                     ];

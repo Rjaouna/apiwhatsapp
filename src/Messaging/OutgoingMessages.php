@@ -26,7 +26,7 @@ final readonly class OutgoingMessages
     ) {}
 
     public function send(int $conversation, ?int $actor, SendMessageInput $input, ?UploadedFile $upload = null, ?int $replyTo = null,
-        bool $orderAcknowledgment = false): array
+        bool $orderAcknowledgment = false, ?\Closure $onReserve = null): array
     {
         if ($replay = $this->existing($conversation, $input->key)) {
             return $replay;
@@ -66,7 +66,7 @@ final readonly class OutgoingMessages
         // Reserve an immutable operation before starting any request that can send a message.
         $at = gmdate('Y-m-d H:i:s');
         try {
-            $id = $this->db->transactional(function () use ($conversation, $actor, $input, $body, $media, $at, $requiresConsent, $replyTo, $orderAcknowledgment): int {
+            $id = $this->db->transactional(function () use ($conversation, $actor, $input, $body, $media, $at, $requiresConsent, $replyTo, $orderAcknowledgment, $onReserve): int {
                 if (!$this->db->fetchOne('SELECT id FROM conversation WHERE id = ? FOR UPDATE', [$conversation])) {
                     throw new NotFoundHttpException('Conversation introuvable.');
                 }
@@ -83,6 +83,7 @@ final readonly class OutgoingMessages
                     'type' => $media['type'] ?? $input->type, 'body' => $body, 'status' => 'sending', 'created_at' => $at,
                 ]);
                 $id = (int) $this->db->lastInsertId();
+                $onReserve?->__invoke($id);
                 $this->conversations->touch($conversation, $id, $at, false);
                 $this->operations->audit($actor, $replyTo === null ? 'message.send' : 'assistant.send', 'message:'.$id,
                     ['opt_in_confirmed' => $requiresConsent && $input->optInConfirmed]);

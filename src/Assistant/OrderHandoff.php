@@ -17,12 +17,14 @@ final readonly class OrderHandoff
         private OperationsRepository $operations,
         private AgentSettings $agent,
         private OrderAlertSettings $settings,
+        private OrderQuestionnaire $questionnaire,
         private MailerInterface $mailer,
         private Environment $twig,
         private string $publicUrl,
     ) {}
 
-    public function notify(int $conversation, int $inbound, array $order, ?string $translatedReply): ?string
+    public function notify(int $conversation, int $inbound, array $order, ?string $translatedReply,
+        array $answers = [], ?array $previousQuestionnaire = null): ?string
     {
         $config = $this->agent->orderAlertConfiguration();
         $recipients = $this->settings->recipients($config);
@@ -34,7 +36,7 @@ final readonly class OrderHandoff
             'darija' => $config['replyDarija'],
             default => $translatedReply,
         };
-        $claimed = $this->db->transactional(function () use ($conversation, $inbound, $acknowledgment): bool {
+        $claimed = $this->db->transactional(function () use ($conversation, $inbound, $acknowledgment, $previousQuestionnaire): bool {
             $this->db->fetchOne('SELECT id FROM conversation WHERE id = ? FOR UPDATE', [$conversation]);
             if (!$this->conversations->canAutoReply($conversation, $inbound)) {
                 return false;
@@ -45,6 +47,9 @@ final readonly class OrderHandoff
             );
             if ($changed !== 1) {
                 return false;
+            }
+            if ($previousQuestionnaire !== null) {
+                $this->questionnaire->save($conversation, $previousQuestionnaire, null);
             }
             $this->operations->audit(null, 'assistant.order_reserved', 'conversation:'.$conversation);
 
@@ -78,6 +83,9 @@ final readonly class OrderHandoff
         $body = implode("\n\n", [
             $config['emailBody'],
             "Demande\n".$order['summary'],
+            ...($answers === [] ? [] : ["Questions et réponses\n".implode("\n\n", array_map(
+                static fn (array $answer): string => $answer['question']."\n".$answer['answer'], $answers,
+            ))]),
             "Derniers messages\n".implode("\n\n", array_map(
                 static fn (array $message): string => $message['sender']."\n".$message['content'], $history,
             )),
@@ -90,6 +98,7 @@ final readonly class OrderHandoff
                 'intro' => $config['emailBody'],
                 'summary' => $order['summary'],
                 'history' => $history,
+                'answers' => $answers,
                 'contact' => $contact,
                 'conversationUrl' => $url,
             ]);

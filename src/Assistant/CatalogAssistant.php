@@ -74,7 +74,7 @@ final readonly class CatalogAssistant implements ConversationAssistant
             $instructions .= "\n\nConsignes de réponse\n".$config['instructions'];
         }
         $alerts = $config['orderAlerts'];
-        $config['orderAlertsEnabled'] = $this->orderAlerts->mailConfigured() && $this->orderAlerts->recipients($alerts) !== [];
+        $config['orderAlertsEnabled'] = $this->orderAlerts->available($alerts);
         if ($config['orderAlertsEnabled']) {
             $instructions .= "\n\n".<<<'TEXT'
                 Règle de transmission à l’équipe commerciale. Évalue uniquement l’intention du dernier message, à la lumière du contexte récent.

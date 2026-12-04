@@ -104,6 +104,8 @@ Dans **Paramètres WhatsApp → Alertes de commande**, renseignez une ou deux ad
 
 Cliquez sur **Envoyer un e-mail de test** pour tester le SMTP avec les adresses saisies. Après acceptation par le serveur, cherchez **Hopic · Test des alertes de commande** dans la boîte de réception ou les indésirables de chaque destinataire.
 
+Cliquez sur **Ajouter une question**, saisissez les informations à demander, puis enregistrez. Pour une nouvelle commande, l’agent reformule les questions dans le registre du client et les pose dans l’ordre, une par une. Hopic attend les réponses avant l’envoi et les inclut dans le mail. Les échanges déjà entamés suivent la liste en vigueur au début de la demande.
+
 L’agent, lorsqu’il est activé, transmet une demande de commande ou une question de livraison ou de retrait liée à un article précis et posée avec une intention d’achat. Il répond normalement aux questions de disponibilité. Après acceptation du mail par le serveur SMTP, l’agent envoie la confirmation WhatsApp et reste disponible pour la suite de l’échange. Il utilise l’historique des alertes pour reconnaître les relances sur la même demande. L’équipe voit le résultat sous le message du client et peut mettre l’agent en pause depuis la messagerie. Un envoi incertain reste à vérifier par l’équipe dans Hopic.
 
 Dans le `.env.local` du serveur, renseignez l’expéditeur autorisé et le serveur SMTP de votre hébergeur. Encodez les caractères réservés des identifiants dans le DSN. La valeur de développement `null://null` laisse les alertes e-mail désactivées.

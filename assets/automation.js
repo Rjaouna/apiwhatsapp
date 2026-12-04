@@ -17,6 +17,7 @@ export class Automation {
         this.form = one('[data-form="automation"]');
         this.action = one('[data-command="' + (catalog ? 'import-catalog' : 'test-assistant') + '"]', this.form);
         this.orderMailAction = one('[data-command="test-order-mail"]', this.form);
+        this.orderQuestions = one('[data-order-questions]', this.form);
         this.form.addEventListener('input', ({target}) => {
             this.updateAction();
             if ([orderFields.email1, orderFields.email2].includes(target.name)) {
@@ -55,6 +56,10 @@ export class Automation {
             fields.enabled.disabled = !data.storageReady;
             for (const [key, name] of Object.entries(orderFields)) {
                 fields[name].value = data.orderAlerts[key];
+            }
+            this.orderQuestions.replaceChildren();
+            for (const question of data.orderAlerts.questions ?? []) {
+                this.addOrderQuestion(question);
             }
             this.renderVerification(data);
         }
@@ -165,7 +170,10 @@ export class Automation {
         const body = this.catalog ? {path: path.value} : {
             key: key.value, model: model.value, companyDescription: companyDescription.value,
             instructions: instructions.value, enabled: enabled.checked,
-            orderAlerts: Object.fromEntries(Object.entries(orderFields).map(([field, name]) => [field, this.form.elements[name].value])),
+            orderAlerts: {
+                ...Object.fromEntries(Object.entries(orderFields).map(([field, name]) => [field, this.form.elements[name].value])),
+                questions: [...this.orderQuestions.querySelectorAll('textarea')].map(field => field.value),
+            },
         };
         const verify = !this.catalog && (body.key !== '' || body.model !== this.data.model);
         await this.perform('Enregistrement…', async () => {
@@ -213,6 +221,28 @@ export class Automation {
             });
             return result.message;
         }, '[data-order-mail-feedback]');
+    }
+
+    addOrderQuestion(value = '') {
+        const row = node('div', null, {class: 'd-flex align-items-end gap-2'});
+        const label = node('label', 'Question à poser', {class: 'flex-grow-1'});
+        const field = node('textarea', null, {
+            class: 'form-control', rows: 2, maxlength: 500, dir: 'auto',
+            placeholder: 'Ex. Dans quelle ville souhaitez-vous être livré ?',
+        });
+        field.value = value;
+        label.append(field);
+        const remove = node('button', 'Supprimer', {
+            type: 'button', class: 'btn btn-outline-secondary btn-sm', 'aria-label': 'Supprimer la question',
+        });
+        remove.addEventListener('click', () => {
+            row.remove();
+            one('[data-command="add-order-question"]', this.form).focus();
+        });
+        row.append(label, remove);
+        this.orderQuestions.append(row);
+
+        return field;
     }
 
     async perform(progress, callback, selector = '[data-automation-feedback]') {

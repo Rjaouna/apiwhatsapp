@@ -252,6 +252,85 @@ final class HopicApplicationTest extends WebTestCase
         self::assertStringNotContainsString('private-smtp-detail', $this->client->getResponse()->getContent());
     }
 
+    public function testOrderQuestionnaireWaitsForAnswersAndIncludesThemInTheAlert(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->client->request('GET', '/agent-ia');
+        self::assertSelectorExists('#alertes-commande button[data-command=add-order-question]');
+        $city = 'Dans quelle ville souhaitez-vous être livré ?';
+        $quantity = 'Combien de filtres souhaitez-vous commander ?';
+        $alerts = ['email1' => 'ventes@example.test', 'questions' => [$city, $quantity]];
+        $config = ['model' => 'gpt-4.1-mini', 'enabled' => true];
+        $this->write('PUT', '/api/assistant', $config + ['orderAlerts' => $alerts, 'key' => 'sk-fake-key-for-local-test'], $csrf);
+        self::assertResponseIsSuccessful();
+        self::assertSame([$city, $quantity], $this->json()['orderAlerts']['questions']);
+
+        $intent = 'Bghit ncommandi filtre AB-123.';
+        $askCity = 'Fach mn mdina bghiti twslik la commande ?';
+        $clarifyCity = 'Ach smit lmdina dyal livraison ?';
+        $askQuantity = 'Ch7al mn filtre bghiti ?';
+        $order = ['language' => 'darija', 'summary' => 'Commande du filtre AB-123.'];
+        $steps = [
+            [$intent, $city, null, null, 'clarify', $askCity],
+            ['Wakha', $city, $askCity, $quantity, 'clarify', $clarifyCity],
+            ['Casablanca', $city, $clarifyCity, $quantity, 'answered', $askQuantity],
+            ['Joj', $quantity, $askQuantity, null, 'answered', null],
+        ];
+        $ai = [self::assistantResponse(null, $order)];
+        foreach ($steps as [$latest, $current, $asked, $next, $status, $draft]) {
+            $ai[] = static function (string $method, string $url, array $options) use ($latest, $current, $asked, $next, $status, $draft): MockResponse {
+                $request = json_decode($options['body'], true);
+                self::assertContains('questionStatus', $request['text']['format']['schema']['required']);
+                self::assertStringContainsString('langue, l’alphabet et le registre du client', $request['instructions']);
+                $context = json_decode(end($request['input'])['content'], true);
+                self::assertSame([$latest, $current, $asked, $next], [
+                    $context['dernier_message'], $context['question_actuelle'], $context['question_envoyee'], $context['question_suivante'],
+                ]);
+
+                return self::assistantResponse($draft, null, $status);
+            };
+        }
+        self::getContainer()->set('app.openai_http_client', new MockHttpClient($ai));
+        $meta = [];
+        foreach ([$askCity, $clarifyCity, $askQuantity, 'شكراً، الفريق ديالنا غادي يتاصل بيك فأقرب وقت باش يكمل معاك الطلب.'] as $index => $reply) {
+            $meta[] = static function (string $method, string $url, array $options) use ($index, $reply): MockResponse {
+                self::assertSame($reply, json_decode($options['body'], true)['text']['body']);
+
+                return new MockResponse(json_encode(['messages' => [['id' => 'wamid.answer-'.$index]]], JSON_THROW_ON_ERROR));
+            };
+        }
+        self::getContainer()->set('app.meta_http_client', new MockHttpClient($meta));
+        $sent = 0;
+        $mail = $this->createMock(MailerInterface::class);
+        $mail->expects(self::once())->method('send')->willReturnCallback(static function (Email $email) use (&$sent, $city, $quantity): void {
+            ++$sent;
+            self::assertStringContainsString("Questions et réponses\n".$city."\nCasablanca\n\n".$quantity."\nJoj", $email->getTextBody());
+            $body = new Crawler($email->getHtmlBody());
+            self::assertSame(['Casablanca', 'Joj'], $body->filter('dl dd')->each(static fn (Crawler $entry): string => $entry->text()));
+        });
+        self::getContainer()->set('mailer.mailer', $mail);
+
+        foreach ($steps as $index => [$latest]) {
+            $message = $this->message('wamid.questionnaire-'.$index);
+            $message['text']['body'] = $latest;
+            $this->deliver($this->payload(['messages' => [$message]]));
+            $this->drain();
+            self::assertSame($index === 3 ? 1 : 0, $sent);
+            if ($index === 0) {
+                $edited = array_fill(0, 20, 'Question pour les prochaines commandes ?');
+                $this->write('PUT', '/api/assistant', $config + ['orderAlerts' => ['questions' => $edited] + $alerts], $csrf);
+                self::assertResponseIsSuccessful();
+                self::assertSame($edited, $this->json()['orderAlerts']['questions']);
+            }
+        }
+        self::assertNull($this->db->fetchOne('SELECT order_questionnaire FROM conversation'));
+        self::assertSame('sent', $this->db->fetchOne("SELECT order_alert_status FROM whats_app_message WHERE wa_id = 'wamid.questionnaire-3'"));
+        $event = (int) $this->db->fetchOne("SELECT id FROM webhook_event WHERE external_id = 'wamid.questionnaire-3'");
+        self::getContainer()->get(MessageBusInterface::class)->dispatch(new ReplyWithAssistant($event));
+        $this->drain();
+        self::assertSame(1, $sent);
+    }
+
     public function testOrderAlertSendsOneEmailAndKeepsReplyingInDarija(): void
     {
         $csrf = $this->login('ROLE_ADMIN');
@@ -271,7 +350,7 @@ final class HopicApplicationTest extends WebTestCase
         $this->write('PUT', '/api/assistant', $config + ['orderAlerts' => $alerts], $csrf);
         self::assertResponseIsSuccessful();
         $this->client->request('GET', '/api/assistant');
-        self::assertSame($alerts + ['mailConfigured' => true], $this->json()['orderAlerts']);
+        self::assertSame($alerts + ['questions' => [], 'mailConfigured' => true], $this->json()['orderAlerts']);
 
         $availability = 'واش كاين الفيلتر AB-123؟';
         $delivery = 'فوقاش تقدروا توصلوه ليا لكازا؟';
@@ -433,11 +512,11 @@ final class HopicApplicationTest extends WebTestCase
         ], $this->db->fetchAllKeyValue('SELECT id, mode FROM conversation ORDER BY id'));
     }
 
-    private static function assistantResponse(?string $reply, ?array $order): MockResponse
+    private static function assistantResponse(?string $reply, ?array $order, ?string $questionStatus = null): MockResponse
     {
         return new MockResponse(json_encode(['status' => 'completed', 'output' => [[
             'type' => 'message', 'content' => [['type' => 'output_text',
-                'text' => json_encode(['reply' => $reply, 'handoff' => false, 'order' => $order], JSON_THROW_ON_ERROR)]],
+                'text' => json_encode(['reply' => $reply, 'handoff' => false, 'order' => $order, 'questionStatus' => $questionStatus], JSON_THROW_ON_ERROR)]],
         ]]], JSON_THROW_ON_ERROR));
     }
 

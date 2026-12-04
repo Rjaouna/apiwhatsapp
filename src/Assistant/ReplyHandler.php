@@ -24,12 +24,14 @@ final readonly class ReplyHandler
         private OutgoingMessages $outgoing,
         private OperationsRepository $operations,
         private OrderHandoff $orders,
+        private OrderAlertSettings $orderAlerts,
+        private OrderQuestionnaire $questionnaire,
     ) {}
 
     public function __invoke(ReplyWithAssistant $job): void
     {
         $message = $this->db->fetchAssociative(
-            "SELECT m.id, m.conversation_id, m.order_alert_status, m.order_acknowledgment, e.received_at FROM webhook_event e
+            "SELECT m.id, m.conversation_id, m.body, m.created_at, m.order_alert_status, m.order_acknowledgment, e.received_at FROM webhook_event e
              JOIN whats_app_message m ON m.wa_id = e.external_id AND m.direction = 'inbound'
              WHERE e.id = ? AND e.event_type IN ('message.text', 'message.audio') AND e.status = 'processed'", [$job->eventId],
         );
@@ -53,8 +55,22 @@ final readonly class ReplyHandler
             return;
         }
 
+        $alerts = $this->settings->orderAlertConfiguration();
+        $previous = $this->questionnaire->current($conversation);
+        $turn = null;
         try {
-            $answer = $this->assistant->propose($conversation);
+            if ($previous !== null && !$this->orderAlerts->available($alerts)) {
+                $this->questionnaire->discard($conversation, $inbound, $previous);
+                $previous = null;
+            }
+            if ($previous !== null) {
+                $turn = $this->questionnaire->review($conversation, $message, $previous);
+            } else {
+                $answer = $this->assistant->propose($conversation);
+                if ($answer['order'] !== null && $alerts['questions'] !== []) {
+                    $turn = $this->questionnaire->start($conversation, $message, $alerts['questions'], $answer['order'], $answer['draft']);
+                }
+            }
         } catch (\DomainException $error) {
             if ($error instanceof OpenAiException && $error->retryable) {
                 throw $error;
@@ -64,8 +80,16 @@ final readonly class ReplyHandler
         if (!$this->settings->enabledFor($message['received_at'])) {
             return;
         }
-        if ($answer['order'] !== null) {
-            $confirmation = $this->orders->notify($conversation, $inbound, $answer['order'], $answer['draft']);
+        if ($turn !== null && !$turn['complete']) {
+            $this->sendReply($conversation, $inbound, $key, $turn['draft'], onReserve:
+                fn (int $outbound) => $this->questionnaire->save($conversation, $previous, $turn['state'], $outbound));
+            return;
+        }
+        $completed = $turn['state'] ?? null;
+        $order = $completed['order'] ?? $answer['order'] ?? null;
+        if ($order !== null) {
+            $confirmation = $this->orders->notify($conversation, $inbound, $order,
+                $completed['confirmation'] ?? $answer['draft'] ?? null, $completed['answers'] ?? [], $previous);
             if ($confirmation !== null && $this->settings->enabledFor($message['received_at'])) {
                 $this->sendReply($conversation, $inbound, $key, $confirmation, orderAcknowledgment: true);
             }
@@ -87,11 +111,12 @@ final readonly class ReplyHandler
         }
     }
 
-    private function sendReply(int $conversation, int $inbound, string $key, string $text, bool $orderAcknowledgment = false): void
+    private function sendReply(int $conversation, int $inbound, string $key, string $text, bool $orderAcknowledgment = false,
+        ?\Closure $onReserve = null): void
     {
         try {
             $this->outgoing->send($conversation, null, new SendMessageInput($key, 'text', $text, '', '', [], false),
-                replyTo: $inbound, orderAcknowledgment: $orderAcknowledgment);
+                replyTo: $inbound, orderAcknowledgment: $orderAcknowledgment, onReserve: $onReserve);
         } catch (\DomainException) {
             // A collaborator or a newer message can take priority while the model responds.
         } catch (MetaException $error) {

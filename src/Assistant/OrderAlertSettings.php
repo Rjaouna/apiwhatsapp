@@ -14,6 +14,7 @@ final readonly class OrderAlertSettings
         'emailBody' => 'Bonjour, un client souhaite avancer sur une commande. Merci de reprendre la conversation.',
         'replyFrench' => 'Merci, notre équipe vous recontactera dans les plus brefs délais pour votre commande.',
         'replyDarija' => 'شكراً، الفريق ديالنا غادي يتاصل بيك فأقرب وقت باش يكمل معاك الطلب.',
+        'questions' => [],
     ];
 
     public function __construct(
@@ -34,6 +35,11 @@ final readonly class OrderAlertSettings
     public function recipients(array $config): array
     {
         return array_values(array_filter([$config['email1'], $config['email2']]));
+    }
+
+    public function available(array $config): bool
+    {
+        return $this->mailConfigured() && $this->recipients($config) !== [];
     }
 
     /** @return array{email1: string, email2: string} */
@@ -72,6 +78,21 @@ final readonly class OrderAlertSettings
         foreach (['subject', 'emailBody', 'replyFrench', 'replyDarija'] as $field) {
             if ($config[$field] === '') {
                 $config[$field] = self::DEFAULTS[$field];
+            }
+        }
+        if (array_key_exists('questions', $values)) {
+            $questions = $values['questions'];
+            if (!is_array($questions) || !array_is_list($questions)) {
+                throw new \DomainException('Vérifiez la liste des questions de commande.');
+            }
+            $config['questions'] = [];
+            foreach ($questions as $question) {
+                if (!is_string($question) || mb_strlen($question) > 500) {
+                    throw new \DomainException('Chaque question doit contenir au maximum 500 caractères.');
+                }
+                if (($question = trim($question)) !== '') {
+                    $config['questions'][] = $question;
+                }
             }
         }
 

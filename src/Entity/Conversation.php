@@ -28,6 +28,9 @@ final class Conversation
     #[ORM\Column(length: 16)]
     public string $mode = 'manual';
 
+    #[ORM\Column(nullable: true)]
+    public ?array $orderQuestionnaire = null;
+
     #[ORM\Column()]
     public int $unread = 0;
 

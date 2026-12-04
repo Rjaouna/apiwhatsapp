@@ -137,7 +137,7 @@ final readonly class AgentSettings
         $this->db->transactional(function () use ($actor, $model, $instructions, $key, $enabled, $companyDescription, $orderAlerts): void {
             $current = $this->stored(lock: true);
             $companyDescription ??= $current['companyDescription'];
-            $orderAlerts ??= $current['orderAlerts'];
+            $orderAlerts = ($orderAlerts ?? []) + $current['orderAlerts'];
             $encryptedKey = $key !== '' ? $this->cipher->encrypt(['key' => $key]) : $current['encryptedKey'];
             if ($enabled && $encryptedKey === '') {
                 throw new \DomainException('Enregistrez une clé API OpenAI avant d’activer l’agent.');
@@ -158,7 +158,10 @@ final readonly class AgentSettings
         $defaults = ['model' => self::DEFAULT_MODEL, 'companyDescription' => '', 'instructions' => '', 'enabled' => false,
             'enabledSince' => '', 'encryptedKey' => '', 'lastTest' => null, 'orderAlerts' => OrderAlertSettings::DEFAULTS];
 
-        return $value === null ? $defaults : json_decode($value, true, 16, JSON_THROW_ON_ERROR) + $defaults;
+        $config = $value === null ? $defaults : json_decode($value, true, 16, JSON_THROW_ON_ERROR) + $defaults;
+        $config['orderAlerts'] += OrderAlertSettings::DEFAULTS;
+
+        return $config;
     }
 
     private function persist(#[\SensitiveParameter] array $config): void

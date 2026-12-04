@@ -7,6 +7,16 @@
     <h2 style="font-size: 17px; margin: 20px 0 6px;">Demande</h2>
     <p dir="auto" style="margin: 0;">{{ summary|nl2br }}</p>
 
+    {% if answers %}
+        <h2 style="font-size: 17px; margin: 20px 0 8px;">Questions et réponses</h2>
+        <dl style="margin: 0;">
+            {% for entry in answers %}
+                <dt dir="auto" style="font-weight: bold;">{{ entry.question|nl2br }}</dt>
+                <dd dir="auto" style="margin: 0 0 8px;">{{ entry.answer|nl2br }}</dd>
+            {% endfor %}
+        </dl>
+    {% endif %}
+
     <h2 style="font-size: 17px; margin: 20px 0 8px;">Derniers messages</h2>
     {% for message in history %}
         <blockquote style="margin: 0 0 8px; padding: 8px 12px; border-left: 3px solid {{ loop.last ? '#b91c1c' : '#c7d4e4' }}; background-color: {{ loop.last ? '#fff1f2' : '#f5f8fc' }}; color: {{ loop.last ? '#b91c1c' : '#172940' }};">
