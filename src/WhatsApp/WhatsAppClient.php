@@ -153,7 +153,8 @@ final readonly class WhatsAppClient
         return $answer['id'];
     }
 
-    public function download(string $id, \SplTempFileObject $target): string
+    /** @param \SplTempFileObject|resource $target */
+    public function download(string $id, mixed $target): string
     {
         if (!ctype_digit($id)) {
             throw new \DomainException('Identifiant de média invalide.');
@@ -186,7 +187,12 @@ final readonly class WhatsAppClient
             foreach ($this->http->stream($response) as $chunk) {
                 $data = $chunk->getContent();
                 $bytes += strlen($data);
-                if ($bytes > $size || $target->fwrite($data) !== strlen($data)) {
+                if ($bytes > $size) {
+                    $response->cancel();
+                    throw new \DomainException('Téléchargement de média interrompu.');
+                }
+                $written = $target instanceof \SplTempFileObject ? $target->fwrite($data) : fwrite($target, $data);
+                if ($written !== strlen($data)) {
                     $response->cancel();
                     throw new \DomainException('Téléchargement de média interrompu.');
                 }

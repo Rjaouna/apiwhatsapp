@@ -4,6 +4,7 @@ namespace App\Webhook;
 
 use App\Assistant\AgentSettings;
 use App\Message\ReplyWithAssistant;
+use App\Message\TranscribeVoice;
 use App\Repository\ConversationRepository;
 use App\WhatsApp\DeliveryProjector;
 use Doctrine\DBAL\Connection;
@@ -64,9 +65,12 @@ final readonly class EventProjector
         }
         $inbound = (int) $this->db->lastInsertId();
         $this->conversations->touch($conversation, $inbound, $at, true, $occurredAt);
-        if ($type === 'text' && $occurredAt !== null && $this->assistant->enabledFor($received)
-            && $this->conversations->canAutoReply($conversation, $inbound)) {
-            $this->bus->dispatch(new ReplyWithAssistant((int) $event['id']));
+        if ($occurredAt !== null && in_array($type, ['text', 'audio'], true) && $this->assistant->enabledFor($received)) {
+            if ($type === 'audio' && $media !== null) {
+                $this->bus->dispatch(new TranscribeVoice((int) $event['id']));
+            } elseif ($type === 'text' && $this->conversations->canAutoReply($conversation, $inbound)) {
+                $this->bus->dispatch(new ReplyWithAssistant((int) $event['id']));
+            }
         }
 
         return true;
@@ -99,6 +103,7 @@ final readonly class EventProjector
     {
         $value = match ($type) {
             'text' => $message['text']['body'] ?? null,
+            'audio' => null,
             'interactive' => $message['interactive']['button_reply']['title'] ?? $message['interactive']['list_reply']['title'] ?? null,
             'button' => $message['button']['text'] ?? null,
             'reaction' => $message['reaction']['emoji'] ?? null,

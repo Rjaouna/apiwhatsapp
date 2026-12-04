@@ -3,6 +3,8 @@
 namespace App\Assistant;
 
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\Mime\Part\DataPart;
+use Symfony\Component\Mime\Part\Multipart\FormDataPart;
 use Symfony\Contracts\HttpClient\Exception\TimeoutExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -13,29 +15,19 @@ final readonly class OpenAiClient
 
     public function respond(#[\SensitiveParameter] array $config, string $instructions, array $input): array
     {
-        try {
-            $response = $this->http->request('POST', 'https://api.openai.com/v1/responses', [
-                'auth_bearer' => $config['key'], 'max_redirects' => 0, 'timeout' => 18, 'max_duration' => 25,
-                'json' => [
-                    'model' => $config['model'], 'store' => false, 'max_output_tokens' => 700,
-                    'instructions' => $instructions, 'input' => $input,
-                    'text' => ['format' => [
-                        'type' => 'json_schema', 'name' => 'hopic_reply', 'strict' => true,
-                        'schema' => [
-                            'type' => 'object', 'additionalProperties' => false, 'required' => ['reply', 'handoff'],
-                            'properties' => ['reply' => ['type' => ['string', 'null']], 'handoff' => ['type' => 'boolean']],
-                        ],
-                    ]],
-                ] + ($config['model'] === 'gpt-6-luna' ? ['reasoning' => ['effort' => 'none']] : []),
-            ]);
-            $status = $response->getStatusCode();
-            $body = json_decode($response->getContent(false), true);
-        } catch (TransportExceptionInterface $error) {
-            throw $this->transportError($error);
-        }
-        if ($status < 200 || $status >= 300) {
-            throw $this->httpError($status, $body);
-        }
+        [$status, $body] = $this->request('responses', $config['key'], [
+            'json' => [
+                'model' => $config['model'], 'store' => false, 'max_output_tokens' => 700,
+                'instructions' => $instructions, 'input' => $input,
+                'text' => ['format' => [
+                    'type' => 'json_schema', 'name' => 'hopic_reply', 'strict' => true,
+                    'schema' => [
+                        'type' => 'object', 'additionalProperties' => false, 'required' => ['reply', 'handoff'],
+                        'properties' => ['reply' => ['type' => ['string', 'null']], 'handoff' => ['type' => 'boolean']],
+                    ],
+                ]],
+            ] + ($config['model'] === 'gpt-6-luna' ? ['reasoning' => ['effort' => 'none']] : []),
+        ]);
         if (!is_string($body['status'] ?? null)) {
             throw new OpenAiException('La réponse HTTPS reçue ne correspond pas à une réponse de génération OpenAI.', 'http', $status);
         }
@@ -71,6 +63,51 @@ final readonly class OpenAiClient
         throw new OpenAiException('OpenAI a renvoyé une réponse dans un format inattendu.', 'response_format', $status);
     }
 
+    /** @param resource $audio */
+    public function transcribe(#[\SensitiveParameter] string $key, $audio, string $mime): string
+    {
+        $extension = match ($mime) {
+            'audio/ogg', 'application/ogg' => 'ogg',
+            'audio/mpeg' => 'mp3',
+            'audio/mp4' => 'm4a',
+            default => throw new \DomainException('Format audio non pris en charge pour la transcription.'),
+        };
+        $form = new FormDataPart([
+            'model' => 'gpt-transcribe',
+            'file' => new DataPart($audio, 'vocal.'.$extension, $mime),
+        ]);
+        [$status, $body] = $this->request('audio/transcriptions', $key, [
+            'headers' => $form->getPreparedHeaders()->toArray(),
+            'body' => $form->bodyToIterable(),
+            'timeout' => 35,
+            'max_duration' => 55,
+        ]);
+        $transcript = is_string($body['text'] ?? null) ? trim($body['text']) : '';
+        if ($transcript === '') {
+            throw new OpenAiException('OpenAI n’a renvoyé aucune transcription exploitable.', 'transcription_empty', $status);
+        }
+
+        return mb_substr($transcript, 0, 4096);
+    }
+
+    private function request(string $path, #[\SensitiveParameter] string $key, #[\SensitiveParameter] array $options): array
+    {
+        try {
+            $response = $this->http->request('POST', 'https://api.openai.com/v1/'.$path, $options + [
+                'auth_bearer' => $key, 'max_redirects' => 0, 'timeout' => 18, 'max_duration' => 25,
+            ]);
+            $status = $response->getStatusCode();
+            $body = json_decode($response->getContent(false), true);
+        } catch (TransportExceptionInterface $error) {
+            throw $this->transportError($error);
+        }
+        if ($status < 200 || $status >= 300) {
+            throw $this->httpError($status, $body);
+        }
+
+        return [$status, $body];
+    }
+
     private function transportError(TransportExceptionInterface $error): OpenAiException
     {
         $detail = strtolower($error->getMessage());
@@ -97,7 +134,7 @@ final readonly class OpenAiClient
             $status >= 500 => ['provider', 'Le service OpenAI est temporairement indisponible.'],
             $providerError === null => ['http', 'Le serveur a reçu une réponse HTTP '.$status.' sans erreur JSON OpenAI. Vérifiez le proxy ou le filtrage de l’hébergement.'],
             $status === 401 => ['authentication', 'OpenAI a refusé la clé API. Vérifiez qu’elle est correcte et toujours active.'],
-            $status === 403 => ['permissions', 'OpenAI a refusé l’accès. Vérifiez les droits de la clé pour la génération de réponses, le projet et le modèle.'],
+            $status === 403 => ['permissions', 'OpenAI a refusé l’accès. Vérifiez les droits de la clé pour cette opération, le projet et le modèle.'],
             $status === 404 => ['model', 'Le modèle sélectionné est introuvable ou inaccessible avec cette clé.'],
             $status === 429 && $quota => ['quota', 'Le projet OpenAI a épuisé son quota. Vérifiez la facturation et le budget du projet.'],
             $status === 429 => ['rate_limit', 'OpenAI limite temporairement les appels. Réessayez dans quelques instants.'],

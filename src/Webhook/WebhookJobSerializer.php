@@ -4,6 +4,7 @@ namespace App\Webhook;
 
 use App\Message\ProcessWebhook;
 use App\Message\ReplyWithAssistant;
+use App\Message\TranscribeVoice;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Exception\MessageDecodingFailedException;
 use Symfony\Component\Messenger\Stamp\RedeliveryStamp;
@@ -15,16 +16,19 @@ final class WebhookJobSerializer implements SerializerInterface
     public function encode(Envelope $envelope): array
     {
         $message = $envelope->getMessage();
-        if (!$message instanceof ProcessWebhook && !$message instanceof ReplyWithAssistant) {
-            throw new \LogicException('Message incompatible avec le transport webhook.');
-        }
+        $job = match ($message::class) {
+            ProcessWebhook::class => 'webhook',
+            ReplyWithAssistant::class => 'assistant',
+            TranscribeVoice::class => 'transcription',
+            default => throw new \LogicException('Message incompatible avec le transport webhook.'),
+        };
 
         return [
             'body' => (string) $message->eventId,
             'headers' => [
                 'retries' => RedeliveryStamp::getRetryCountFromEnvelope($envelope),
                 'failed' => $envelope->last(SentToFailureTransportStamp::class) !== null,
-                'job' => $message instanceof ReplyWithAssistant ? 'assistant' : 'webhook',
+                'job' => $job,
             ],
         ];
     }
@@ -39,6 +43,7 @@ final class WebhookJobSerializer implements SerializerInterface
         $envelope = new Envelope(match ($headers['job'] ?? 'webhook') {
             'webhook' => new ProcessWebhook($identifier),
             'assistant' => new ReplyWithAssistant($identifier),
+            'transcription' => new TranscribeVoice($identifier),
             default => throw new MessageDecodingFailedException('Type de traitement inconnu.'),
         });
         $retry = (int) ($headers['retries'] ?? 0);

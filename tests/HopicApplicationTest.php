@@ -6,6 +6,7 @@ use App\Catalog\CsvStock;
 use App\Entity\User;
 use App\Message\ProcessWebhook;
 use App\Message\ReplyWithAssistant;
+use App\Message\TranscribeVoice;
 use App\Repository\OperationsRepository;
 use App\Security\Accounts;
 use App\Dto\UserInput;
@@ -21,6 +22,7 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
+use Symfony\Component\Messenger\Event\WorkerRunningEvent;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Messenger\Stamp\RedeliveryStamp;
 use Symfony\Component\Messenger\Transport\Receiver\ReceiverInterface;
@@ -197,6 +199,135 @@ final class HopicApplicationTest extends WebTestCase
         $this->drain();
         self::assertSame(3, (int) $this->db->fetchOne("SELECT COUNT(*) FROM whats_app_message WHERE direction = 'inbound'"));
         self::assertSame(1, $openAiCalls);
+    }
+
+    public function testAssistantTranscribesVoiceNotesAndRepliesOnceUsingTheCatalog(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->write('PUT', '/api/assistant', [
+            'key' => 'sk-fake-key-for-local-test', 'model' => 'gpt-4.1-mini', 'enabled' => true,
+        ], $csrf);
+        self::assertResponseIsSuccessful();
+        $this->db->insert('stock_item', [
+            'reference' => 'AB-123', 'brand' => '', 'label' => 'Filtre à huile',
+            'price_minor' => 12550, 'currency' => 'MAD', 'quantity' => 4,
+        ]);
+        $audio = "OggS\x00hopic-audio-de-test";
+        $transcript = 'واش كاين الفيلتر AB-123؟';
+        $reply = 'إيه، الفيلتر AB-123 كاين بـ 125.50 درهم.';
+        $openAi = new MockHttpClient(static function (string $method, string $url, array $options) use ($audio, $transcript, $reply): MockResponse {
+            self::assertSame('POST', $method);
+            if ($url === 'https://api.openai.com/v1/audio/transcriptions') {
+                self::assertStringContainsString('multipart/form-data; boundary=', implode("\n", $options['headers']));
+                $multipart = '';
+                while (($chunk = $options['body'](16384)) !== '') {
+                    $multipart .= $chunk;
+                }
+                self::assertStringContainsString('gpt-transcribe', $multipart);
+                self::assertStringContainsString('filename="vocal.ogg"', $multipart);
+                self::assertStringContainsString($audio, $multipart);
+
+                return new MockResponse(json_encode(['text' => $transcript], JSON_THROW_ON_ERROR));
+            }
+            self::assertSame('https://api.openai.com/v1/responses', $url);
+            $input = json_decode($options['body'], true)['input'];
+            self::assertStringContainsString('125.50', $input[0]['content']);
+            self::assertSame("[Transcription d’un vocal WhatsApp]\n".$transcript, $input[1]['content']);
+
+            return new MockResponse(json_encode(['status' => 'completed', 'output' => [[
+                'type' => 'message', 'content' => [['type' => 'output_text',
+                    'text' => json_encode(['reply' => $reply, 'handoff' => false], JSON_THROW_ON_ERROR)]],
+            ]]], JSON_THROW_ON_ERROR));
+        });
+        $meta = new MockHttpClient([
+            new MockResponse($this->voiceMetadata($audio)),
+            new MockResponse($audio),
+            static function (string $method, string $url, array $options) use ($reply): MockResponse {
+                self::assertSame('POST', $method);
+                self::assertStringEndsWith('/100/messages', $url);
+                self::assertSame($reply, json_decode($options['body'], true)['text']['body']);
+
+                return new MockResponse('{"messages":[{"id":"wamid.voice-answer"}]}');
+            },
+        ]);
+        self::getContainer()->set('app.openai_http_client', $openAi);
+        self::getContainer()->set('app.meta_http_client', $meta);
+        $this->deliver($this->payload(['messages' => [$this->voice('wamid.voice')]]));
+        self::assertResponseIsSuccessful();
+        $this->drain();
+
+        $conversation = $this->db->fetchOne('SELECT id FROM conversation');
+        $this->client->request('GET', '/api/conversations/'.$conversation);
+        self::assertResponseIsSuccessful();
+        [$incoming, $outgoing] = $this->json()['messages']['rows'];
+        self::assertSame('audio', $incoming['type']);
+        self::assertSame($transcript, $incoming['body']);
+        self::assertTrue($incoming['media']['available']);
+        self::assertSame('sent', $outgoing['status']);
+        self::assertSame($reply, $outgoing['body']);
+
+        $event = (int) $this->db->fetchOne("SELECT id FROM webhook_event WHERE external_id = 'wamid.voice'");
+        $bus = self::getContainer()->get(MessageBusInterface::class);
+        $bus->dispatch(new TranscribeVoice($event));
+        $bus->dispatch(new ReplyWithAssistant($event));
+        $this->drain();
+        $this->write('PUT', '/api/conversations/'.$conversation.'/assistant', ['paused' => true], $csrf);
+        self::assertResponseIsSuccessful();
+        $this->deliver($this->payload(['messages' => [$this->voice('wamid.voice-paused')]]));
+        $this->drain();
+        self::assertNull($this->db->fetchOne("SELECT body FROM whats_app_message WHERE wa_id = 'wamid.voice-paused'"));
+        self::assertSame(2, $openAi->getRequestsCount());
+        self::assertSame(3, $meta->getRequestsCount());
+    }
+
+    public function testVoiceRetriesTemporaryErrorsAndKeepsTheAudioWhenTranscriptionFails(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->write('PUT', '/api/assistant', [
+            'key' => 'sk-fake-key-for-local-test', 'model' => 'gpt-4.1-mini', 'enabled' => true,
+        ], $csrf);
+        self::assertResponseIsSuccessful();
+        $audio = "OggS\x00hopic-audio-de-test";
+        $meta = new MockHttpClient([
+            new MockResponse($this->voiceMetadata($audio)), new MockResponse($audio),
+            new MockResponse($this->voiceMetadata($audio)), new MockResponse($audio),
+        ]);
+        $openAi = new MockHttpClient([
+            new MockResponse('{"error":{"code":"server_error"}}', ['http_code' => 503]),
+            new MockResponse('{"text":"    "}'),
+        ]);
+        self::getContainer()->set('app.openai_http_client', $openAi);
+        self::getContainer()->set('app.meta_http_client', $meta);
+        $this->deliver($this->payload(['messages' => [$this->voice('wamid.voice-invalid')]]));
+        self::assertResponseIsSuccessful();
+
+        $transport = self::getContainer()->get('messenger.transport.webhook');
+        $dispatcher = self::getContainer()->get('event_dispatcher');
+        $stop = static function (WorkerRunningEvent $event): void {
+            if ($event->isWorkerIdle()) {
+                $event->getWorker()->stop();
+            }
+        };
+        $dispatcher->addListener(WorkerRunningEvent::class, $stop);
+        try {
+            $bus = self::getContainer()->get(MessageBusInterface::class);
+            (new Worker(['webhook' => $transport], $bus, $dispatcher))->run(['sleep' => 1000]);
+            self::assertNull($this->db->fetchOne('SELECT error_code FROM whats_app_message'));
+            self::assertSame(['webhook'], $this->db->fetchFirstColumn('SELECT queue_name FROM messenger_messages'));
+            $this->db->update('messenger_messages', ['available_at' => gmdate('Y-m-d H:i:s', time() - 10)], ['queue_name' => 'webhook']);
+            (new Worker(['webhook' => $transport], $bus, $dispatcher))->run(['sleep' => 1000]);
+        } finally {
+            $dispatcher->removeListener(WorkerRunningEvent::class, $stop);
+        }
+        self::assertSame(['failed'], $this->db->fetchFirstColumn('SELECT queue_name FROM messenger_messages'));
+        self::assertSame('processed', $this->db->fetchOne('SELECT status FROM webhook_event'));
+        $message = $this->db->fetchAssociative('SELECT body, status, error_code, media FROM whats_app_message');
+        self::assertNull($message['body']);
+        self::assertSame('received', $message['status']);
+        self::assertSame('transcription_failed', $message['error_code']);
+        self::assertSame('123', json_decode($message['media'], true)['id']);
+        self::assertSame(2, $openAi->getRequestsCount());
+        self::assertSame(4, $meta->getRequestsCount());
     }
 
     public function testItemsExportImportsTtcPriceLongDescriptionsAndSearchableDetails(): void
@@ -661,6 +792,22 @@ final class HopicApplicationTest extends WebTestCase
         return ['id' => $id, 'from' => '33600000001', 'timestamp' => (string) ($at ?? time()), 'type' => 'text', 'text' => ['body' => 'Référence privée']];
     }
 
+    private function voice(string $id): array
+    {
+        return [
+            'id' => $id, 'from' => '33600000001', 'timestamp' => (string) time(),
+            'type' => 'audio', 'audio' => ['id' => '123', 'voice' => true],
+        ];
+    }
+
+    private function voiceMetadata(string $audio): string
+    {
+        return json_encode([
+            'url' => 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=123',
+            'mime_type' => 'audio/ogg; codecs=opus', 'file_size' => strlen($audio), 'sha256' => hash('sha256', $audio),
+        ], JSON_THROW_ON_ERROR);
+    }
+
     private function deliveryStatus(string $id, string $state): array
     {
         return ['id' => $id, 'status' => $state, 'timestamp' => (string) time(), 'recipient_id' => '33600000001'];
@@ -683,7 +830,7 @@ final class HopicApplicationTest extends WebTestCase
             $found = false;
             foreach ($transport->get() as $envelope) {
                 $found = true;
-                self::assertContains($envelope->getMessage()::class, [ProcessWebhook::class, ReplyWithAssistant::class]);
+                self::assertContains($envelope->getMessage()::class, [ProcessWebhook::class, ReplyWithAssistant::class, TranscribeVoice::class]);
                 $bus->dispatch($envelope->with(new ReceivedStamp('webhook')));
                 $transport->ack($envelope);
             }

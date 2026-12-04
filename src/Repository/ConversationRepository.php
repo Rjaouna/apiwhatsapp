@@ -105,9 +105,11 @@ final readonly class ConversationRepository
             "SELECT c.id FROM conversation c JOIN whats_app_message m ON m.conversation_id = c.id
              WHERE c.id = ? AND m.id = ? AND c.status = 'active' AND c.mode <> 'human'
              AND c.last_inbound_at > ? AND m.created_at = c.last_inbound_at
-             AND m.type = 'text' AND m.direction = 'inbound' AND TRIM(m.body) <> ''
+             AND m.type IN ('text', 'audio') AND m.direction = 'inbound' AND TRIM(m.body) <> ''
              AND NOT EXISTS (SELECT 1 FROM whats_app_message later WHERE later.conversation_id = c.id AND later.id > m.id
-                 AND ((later.direction = 'inbound' AND later.type = 'text' AND TRIM(later.body) <> '')
+                 AND ((later.direction = 'inbound' AND (
+                         (later.type = 'text' AND TRIM(later.body) <> '')
+                         OR (later.type = 'audio' AND later.media IS NOT NULL AND later.created_at >= m.created_at)))
                       OR (later.direction = 'outbound' AND later.status <> 'failed')))",
             [$conversation, $inbound, $cutoff],
         );
@@ -116,8 +118,10 @@ final readonly class ConversationRepository
     public function assistantHistory(int $conversation): array
     {
         return array_reverse($this->db->fetchAllAssociative(
-            "SELECT direction, body FROM whats_app_message WHERE conversation_id = ? AND type = 'text' AND TRIM(body) <> ''
-             AND (direction = 'inbound' OR status IN ('sent', 'delivered', 'read')) ORDER BY id DESC LIMIT 8", [$conversation],
+            "SELECT direction, type, body FROM whats_app_message WHERE conversation_id = ? AND TRIM(body) <> ''
+             AND ((direction = 'inbound' AND type IN ('text', 'audio'))
+                 OR (direction = 'outbound' AND type = 'text' AND status IN ('sent', 'delivered', 'read')))
+             ORDER BY id DESC LIMIT 8", [$conversation],
         ));
     }
 }

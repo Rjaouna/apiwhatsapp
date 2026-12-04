@@ -30,7 +30,7 @@ final readonly class ReplyHandler
         $message = $this->db->fetchAssociative(
             "SELECT m.id, m.conversation_id, e.received_at FROM webhook_event e
              JOIN whats_app_message m ON m.wa_id = e.external_id AND m.direction = 'inbound'
-             WHERE e.id = ? AND e.event_type = 'message.text' AND e.status = 'processed'", [$job->eventId],
+             WHERE e.id = ? AND e.event_type IN ('message.text', 'message.audio') AND e.status = 'processed'", [$job->eventId],
         );
         if (!$message || !$this->settings->enabledFor($message['received_at'])) {
             return;

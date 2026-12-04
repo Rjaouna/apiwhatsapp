@@ -61,7 +61,7 @@ export class Inbox {
         const isNew = this.data === null;
         this.data = result;
         this.before = this.history.length ? this.before : result.messages.before;
-        const newMarkers = result.messages.rows.map(m => [m.id, m.status, m.error_code]).join('|');
+        const newMarkers = JSON.stringify(result.messages.rows.map(m => [m.id, m.status, m.error_code, m.body]));
         if (isNew || this.marker !== newMarkers) {
             this.marker = newMarkers;
             this.renderMessages(isNew);
@@ -180,9 +180,16 @@ export class Inbox {
                 bubble.append(node('a', message.media.filename || 'Télécharger la pièce jointe', {href: src, download: true}));
             }
         }
+        const inboundVoice = message.type === 'audio' && message.direction === 'inbound';
+        if (inboundVoice && message.body) {
+            bubble.append(node('small', 'Transcription', {class: 'd-block muted'}));
+        }
         if (message.body || !message.media) bubble.append(node('p', message.body || eventName(message.type)));
         const footer = node('footer', date(message.created_at));
         if (message.direction === 'outbound') footer.append(badge(message.status));
+        if (inboundVoice && message.error_code === 'transcription_failed') {
+            footer.append(badge('error', 'Transcription indisponible'));
+        }
         if (message.error_code) footer.title = 'Code de traitement ' + message.error_code;
         bubble.append(footer);
         return bubble;
