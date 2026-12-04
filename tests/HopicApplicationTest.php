@@ -19,6 +19,7 @@ use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\DomCrawler\Crawler;
 use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -278,13 +279,31 @@ final class HopicApplicationTest extends WebTestCase
         $followUp = 'واش ممكن نستلمه من المحل؟';
         $followUpReply = 'الفريق غادي يأكد ليك إمتى تقدر تجي تاخدو.';
         $summary = 'Demande de livraison à Casablanca pour le filtre AB-123.';
+        $olderMessages = ['Ancienne question de stock.', 'Je cherche un filtre.', 'Quel véhicule ?', 'Renault <em>Clio</em> & moteur diesel.'];
+        $earlier = gmdate('Y-m-d H:i:s', time() - 60);
+        $conversation = self::getContainer()->get(ConversationRepository::class)->open('33600000001', null, $earlier);
+        foreach ($olderMessages as $index => $text) {
+            $fromTeam = $index === 2;
+            $this->db->insert('whats_app_message', [
+                'conversation_id' => $conversation, 'type' => 'text', 'body' => $text, 'created_at' => $earlier,
+                'direction' => $fromTeam ? 'outbound' : 'inbound', 'status' => $fromTeam ? 'sent' : 'received',
+            ]);
+        }
+        $expectedHistory = [...array_slice($olderMessages, -3), $availability, $normalReply, $delivery];
         $mail = $this->createMock(MailerInterface::class);
-        $mail->expects(self::once())->method('send')->with(self::callback(static function (Email $email) use ($summary, $delivery): bool {
+        $mail->expects(self::once())->method('send')->with(self::callback(static function (Email $email) use ($summary, $delivery, $expectedHistory, $olderMessages): bool {
             self::assertSame(['ventes@example.test', 'logistique@example.test'], array_map(static fn ($address) => $address->getAddress(), $email->getTo()));
             self::assertSame('Commande à reprendre', $email->getSubject());
-            foreach (['À traiter par le comptoir.', $summary, $delivery, '33600000001', '/messagerie?conversation='] as $detail) {
+            foreach (['À traiter par le comptoir.', $summary, 'Client · Dernier message', '33600000001', '/messagerie?conversation=', ...$expectedHistory] as $detail) {
                 self::assertStringContainsString($detail, $email->getTextBody());
             }
+            self::assertStringNotContainsString($olderMessages[0], $email->getTextBody());
+            $html = new Crawler($email->getHtmlBody());
+            self::assertSame($expectedHistory, $html->filter('blockquote > div')->each(static fn (Crawler $entry): string => $entry->text()));
+            self::assertCount(1, $html->filter('blockquote[style*="color: #b91c1c"]'));
+            self::assertSame($delivery, $html->filter('blockquote')->last()->filter('div')->text());
+            self::assertStringContainsString('color: #b91c1c', $html->filter('blockquote')->last()->attr('style'));
+            self::assertCount(0, $html->filter('blockquote em'));
 
             return true;
         }));
@@ -292,7 +311,7 @@ final class HopicApplicationTest extends WebTestCase
         $openAi = new MockHttpClient([
             static function (string $method, string $url, array $options) use ($availability, $normalReply): MockResponse {
                 $request = json_decode($options['body'], true);
-                self::assertSame($availability, $request['input'][1]['content']);
+                self::assertSame($availability, end($request['input'])['content']);
                 self::assertContains('order', $request['text']['format']['schema']['required']);
                 self::assertStringContainsString('Une simple question sur la disponibilité', $request['instructions']);
                 self::assertStringNotContainsString('ventes@example.test', $options['body']);
@@ -300,14 +319,14 @@ final class HopicApplicationTest extends WebTestCase
                 return self::assistantResponse($normalReply, null);
             },
             static function (string $method, string $url, array $options) use ($availability, $normalReply, $delivery, $summary): MockResponse {
-                self::assertSame([$availability, $normalReply, $delivery], array_column(array_slice(json_decode($options['body'], true)['input'], 1), 'content'));
+                self::assertSame([$availability, $normalReply, $delivery], array_column(array_slice(json_decode($options['body'], true)['input'], -3), 'content'));
 
                 return self::assistantResponse(null, ['language' => 'darija', 'summary' => $summary]);
             },
             static function (string $method, string $url, array $options) use ($delivery, $followUp, $followUpReply): MockResponse {
                 $input = json_decode($options['body'], true)['input'];
-                self::assertSame("[Demande de commande déjà signalée à l’équipe]\n".$delivery, $input[3]['content']);
-                self::assertSame($followUp, $input[5]['content']);
+                self::assertSame("[Demande de commande déjà signalée à l’équipe]\n".$delivery, $input[count($input) - 3]['content']);
+                self::assertSame($followUp, end($input)['content']);
 
                 return self::assistantResponse($followUpReply, null);
             },

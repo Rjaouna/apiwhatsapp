@@ -100,7 +100,7 @@ Le projet OpenAI doit autoriser à la fois la transcription et la génération d
 
 ### Alertes de commande
 
-Dans **Paramètres WhatsApp → Alertes de commande**, renseignez une ou deux adresses de l’équipe. Vous pouvez régler l’objet et le texte du mail ainsi que la confirmation WhatsApp en français et en darija. Hopic ajoute au mail le résumé, le dernier message, le contact et le lien vers la conversation. L’agent utilise le texte français comme base de traduction pour les autres langues.
+Dans **Paramètres WhatsApp → Alertes de commande**, renseignez une ou deux adresses de l’équipe. Vous pouvez régler l’objet et le texte du mail ainsi que la confirmation WhatsApp en français et en darija. Hopic ajoute le résumé, les six derniers messages jusqu’à la demande qui déclenche l’alerte, le contact et le lien vers la conversation. Le dernier message apparaît en rouge dans le mail. L’agent utilise le texte français comme base de traduction pour les autres langues.
 
 Cliquez sur **Envoyer un e-mail de test** pour tester le SMTP avec les adresses saisies. Après acceptation par le serveur, cherchez **Hopic · Test des alertes de commande** dans la boîte de réception ou les indésirables de chaque destinataire.
 

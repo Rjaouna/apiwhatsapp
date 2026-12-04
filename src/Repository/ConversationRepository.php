@@ -136,5 +136,14 @@ final readonly class ConversationRepository
             [$conversation, $inbound, gmdate('Y-m-d H:i:s', time() - 86400)],
         );
     }
+
+    public function orderAlertHistory(int $conversation, int $inbound): array
+    {
+        return array_reverse($this->db->fetchAllAssociative(
+            "SELECT direction, type, body FROM whats_app_message WHERE conversation_id = ? AND id <= ?
+             AND (direction = 'inbound' OR status IN ('sent', 'delivered', 'read'))
+             ORDER BY id DESC LIMIT 6", [$conversation, $inbound],
+        ));
+    }
 }
 
