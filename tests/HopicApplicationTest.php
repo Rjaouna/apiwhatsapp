@@ -20,6 +20,9 @@ use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\Mailer\Exception\TransportException as MailTransportException;
+use Symfony\Component\Mailer\MailerInterface;
+use Symfony\Component\Mime\Email;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerRunningEvent;
@@ -199,6 +202,123 @@ final class HopicApplicationTest extends WebTestCase
         $this->drain();
         self::assertSame(3, (int) $this->db->fetchOne("SELECT COUNT(*) FROM whats_app_message WHERE direction = 'inbound'"));
         self::assertSame(1, $openAiCalls);
+    }
+
+    public function testOrderAlertUsesHistoryAndSendsOneEmailWithTheConfiguredDarijaReply(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->client->request('GET', '/parametres/whatsapp');
+        self::assertSelectorExists('a[href="/agent-ia#alertes-commande"]');
+        $this->client->request('GET', '/agent-ia');
+        self::assertSelectorExists('#alertes-commande input[name=orderEmail2]');
+        $reply = 'واخا، غادي نعيطو ليك قريب.';
+        $alerts = [
+            'email1' => 'ventes@example.test', 'email2' => 'logistique@example.test',
+            'subject' => 'Commande à reprendre', 'emailBody' => 'À traiter par le comptoir.',
+            'replyFrench' => 'Le comptoir vous contacte dès que possible.', 'replyDarija' => $reply,
+        ];
+        $config = ['model' => 'gpt-4.1-mini', 'enabled' => true, 'key' => 'sk-fake-key-for-local-test'];
+        $this->write('PUT', '/api/assistant', $config + ['orderAlerts' => array_replace($alerts, ['email2' => $alerts['email1']])], $csrf);
+        self::assertResponseStatusCodeSame(422);
+        $this->write('PUT', '/api/assistant', $config + ['orderAlerts' => $alerts], $csrf);
+        self::assertResponseIsSuccessful();
+        $this->client->request('GET', '/api/assistant');
+        self::assertSame($alerts + ['mailConfigured' => true], $this->json()['orderAlerts']);
+
+        $availability = 'واش كاين الفيلتر AB-123؟';
+        $delivery = 'فوقاش تقدروا توصلوه ليا لكازا؟';
+        $normalReply = 'نعم، كاين.';
+        $summary = 'Demande de livraison à Casablanca pour le filtre AB-123.';
+        $mail = $this->createMock(MailerInterface::class);
+        $mail->expects(self::once())->method('send')->with(self::callback(static function (Email $email) use ($summary, $delivery): bool {
+            self::assertSame(['ventes@example.test', 'logistique@example.test'], array_map(static fn ($address) => $address->getAddress(), $email->getTo()));
+            self::assertSame('Commande à reprendre', $email->getSubject());
+            foreach (['À traiter par le comptoir.', $summary, $delivery, '33600000001', '/messagerie?conversation='] as $detail) {
+                self::assertStringContainsString($detail, $email->getTextBody());
+            }
+
+            return true;
+        }));
+        self::getContainer()->set('mailer.mailer', $mail);
+        $openAi = new MockHttpClient([
+            static function (string $method, string $url, array $options) use ($availability, $normalReply): MockResponse {
+                $request = json_decode($options['body'], true);
+                self::assertSame($availability, $request['input'][1]['content']);
+                self::assertContains('order', $request['text']['format']['schema']['required']);
+                self::assertStringContainsString('Une simple question sur la disponibilité', $request['instructions']);
+                self::assertStringNotContainsString('ventes@example.test', $options['body']);
+
+                return self::assistantResponse($normalReply, null);
+            },
+            static function (string $method, string $url, array $options) use ($availability, $normalReply, $delivery, $summary): MockResponse {
+                self::assertSame([$availability, $normalReply, $delivery], array_column(array_slice(json_decode($options['body'], true)['input'], 1), 'content'));
+
+                return self::assistantResponse(null, ['language' => 'darija', 'summary' => $summary]);
+            },
+        ]);
+        $meta = new MockHttpClient([
+            new MockResponse('{"messages":[{"id":"wamid.availability-answer"}]}'),
+            static function (string $method, string $url, array $options) use ($reply): MockResponse {
+                self::assertSame($reply, json_decode($options['body'], true)['text']['body']);
+
+                return new MockResponse('{"messages":[{"id":"wamid.order-confirmation"}]}');
+            },
+        ]);
+        self::getContainer()->set('app.openai_http_client', $openAi);
+        self::getContainer()->set('app.meta_http_client', $meta);
+        $first = $this->message('wamid.ask-availability');
+        $first['text']['body'] = $availability;
+        $this->deliver($this->payload(['messages' => [$first]]));
+        $this->drain();
+        self::assertNull($this->db->fetchOne("SELECT order_alert_status FROM whats_app_message WHERE wa_id = 'wamid.ask-availability'"));
+        self::assertSame(1, $meta->getRequestsCount());
+
+        $second = $this->message('wamid.ask-delivery');
+        $second['text']['body'] = $delivery;
+        $this->deliver($this->payload(['messages' => [$second]]));
+        $this->drain();
+        self::assertSame('human', $this->db->fetchOne('SELECT mode FROM conversation'));
+        self::assertSame('sent', $this->db->fetchOne("SELECT order_alert_status FROM whats_app_message WHERE wa_id = 'wamid.ask-delivery'"));
+        $event = (int) $this->db->fetchOne("SELECT id FROM webhook_event WHERE external_id = 'wamid.ask-delivery'");
+        self::getContainer()->get(MessageBusInterface::class)->dispatch(new ReplyWithAssistant($event));
+        $this->drain();
+        self::assertSame(2, $openAi->getRequestsCount());
+        self::assertSame(2, $meta->getRequestsCount());
+    }
+
+    public function testOrderAlertKeepsManualFollowUpWhenSmtpDoesNotConfirmDelivery(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->write('PUT', '/api/assistant', [
+            'model' => 'gpt-4.1-mini', 'enabled' => true, 'key' => 'sk-fake-key-for-local-test',
+            'orderAlerts' => ['email1' => 'ventes@example.test'],
+        ], $csrf);
+        self::assertResponseIsSuccessful();
+        $openAi = new MockHttpClient([self::assistantResponse(null, ['language' => 'fr', 'summary' => 'Un filtre à commander.'])]);
+        self::getContainer()->set('app.openai_http_client', $openAi);
+        $mail = $this->createMock(MailerInterface::class);
+        $mail->expects(self::once())->method('send')->willThrowException(new MailTransportException('SMTP non confirmé'));
+        self::getContainer()->set('mailer.mailer', $mail);
+        $order = $this->message('wamid.wants-order');
+        $order['text']['body'] = 'Je voudrais commander le filtre.';
+        $this->deliver($this->payload(['messages' => [$order]]));
+        $this->drain();
+
+        self::assertSame('human', $this->db->fetchOne('SELECT mode FROM conversation'));
+        self::assertSame('unconfirmed', $this->db->fetchOne('SELECT order_alert_status FROM whats_app_message'));
+        self::assertSame(0, (int) $this->db->fetchOne("SELECT COUNT(*) FROM whats_app_message WHERE direction = 'outbound'"));
+        $event = (int) $this->db->fetchOne('SELECT id FROM webhook_event');
+        self::getContainer()->get(MessageBusInterface::class)->dispatch(new ReplyWithAssistant($event));
+        $this->drain();
+        self::assertSame(1, $openAi->getRequestsCount());
+    }
+
+    private static function assistantResponse(?string $reply, ?array $order): MockResponse
+    {
+        return new MockResponse(json_encode(['status' => 'completed', 'output' => [[
+            'type' => 'message', 'content' => [['type' => 'output_text',
+                'text' => json_encode(['reply' => $reply, 'handoff' => false, 'order' => $order], JSON_THROW_ON_ERROR)]],
+        ]]], JSON_THROW_ON_ERROR));
     }
 
     public function testAssistantTranscribesVoiceNotesAndRepliesOnceUsingTheCatalog(): void

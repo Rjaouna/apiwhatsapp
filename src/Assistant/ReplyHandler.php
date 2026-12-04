@@ -23,12 +23,13 @@ final readonly class ReplyHandler
         private ConversationAssistant $assistant,
         private OutgoingMessages $outgoing,
         private OperationsRepository $operations,
+        private OrderHandoff $orders,
     ) {}
 
     public function __invoke(ReplyWithAssistant $job): void
     {
         $message = $this->db->fetchAssociative(
-            "SELECT m.id, m.conversation_id, e.received_at FROM webhook_event e
+            "SELECT m.id, m.conversation_id, m.order_alert_status, m.order_acknowledgment, e.received_at FROM webhook_event e
              JOIN whats_app_message m ON m.wa_id = e.external_id AND m.direction = 'inbound'
              WHERE e.id = ? AND e.event_type IN ('message.text', 'message.audio') AND e.status = 'processed'", [$job->eventId],
         );
@@ -39,8 +40,16 @@ final readonly class ReplyHandler
         $inbound = (int) $message['id'];
         $hash = hash('sha256', 'hopic-assistant:'.$inbound);
         $key = substr($hash, 0, 8).'-'.substr($hash, 8, 4).'-4'.substr($hash, 13, 3).'-8'.substr($hash, 17, 3).'-'.substr($hash, 20, 12);
-        if (!$this->conversations->canAutoReply($conversation, $inbound)
-            || $this->db->fetchOne('SELECT id FROM whats_app_message WHERE request_key = ?', [$key])) {
+        if ($this->db->fetchOne('SELECT id FROM whats_app_message WHERE request_key = ?', [$key])) {
+            return;
+        }
+        if ($message['order_alert_status'] !== null) {
+            if ($message['order_alert_status'] === 'sent' && $message['order_acknowledgment'] !== null) {
+                $this->sendReply($conversation, $inbound, $key, $message['order_acknowledgment'], orderAcknowledgment: true);
+            }
+            return;
+        }
+        if (!$this->conversations->canAutoReply($conversation, $inbound)) {
             return;
         }
 
@@ -55,6 +64,13 @@ final readonly class ReplyHandler
         if (!$this->settings->enabledFor($message['received_at'])) {
             return;
         }
+        if ($answer['order'] !== null) {
+            $confirmation = $this->orders->notify($conversation, $inbound, $answer['order'], $answer['draft']);
+            if ($confirmation !== null && $this->settings->enabledFor($message['received_at'])) {
+                $this->sendReply($conversation, $inbound, $key, $confirmation, orderAcknowledgment: true);
+            }
+            return;
+        }
         if ($answer['handoff']) {
             $this->db->transactional(function () use ($conversation, $inbound): void {
                 $this->db->fetchOne('SELECT id FROM conversation WHERE id = ? FOR UPDATE', [$conversation]);
@@ -66,11 +82,16 @@ final readonly class ReplyHandler
 
             return;
         }
-        if ($answer['draft'] === null) {
-            return;
+        if ($answer['draft'] !== null) {
+            $this->sendReply($conversation, $inbound, $key, $answer['draft']);
         }
+    }
+
+    private function sendReply(int $conversation, int $inbound, string $key, string $text, bool $orderAcknowledgment = false): void
+    {
         try {
-            $this->outgoing->send($conversation, null, new SendMessageInput($key, 'text', $answer['draft'], '', '', [], false), replyTo: $inbound);
+            $this->outgoing->send($conversation, null, new SendMessageInput($key, 'text', $text, '', '', [], false),
+                replyTo: $inbound, orderAcknowledgment: $orderAcknowledgment);
         } catch (\DomainException) {
             // A collaborator or a newer message can take priority while the model responds.
         } catch (MetaException $error) {

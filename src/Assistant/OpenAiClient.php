@@ -15,6 +15,17 @@ final readonly class OpenAiClient
 
     public function respond(#[\SensitiveParameter] array $config, string $instructions, array $input): array
     {
+        $fields = ['reply' => ['type' => ['string', 'null']], 'handoff' => ['type' => 'boolean']];
+        $classifyOrder = $config['orderAlertsEnabled'] ?? false;
+        if ($classifyOrder) {
+            $fields['order'] = ['anyOf' => [
+                ['type' => 'null'],
+                ['type' => 'object', 'additionalProperties' => false, 'required' => ['summary', 'language'], 'properties' => [
+                    'summary' => ['type' => 'string'],
+                    'language' => ['type' => 'string', 'enum' => ['fr', 'darija', 'other']],
+                ]],
+            ]];
+        }
         [$status, $body] = $this->request('responses', $config['key'], [
             'json' => [
                 'model' => $config['model'], 'store' => false, 'max_output_tokens' => 700,
@@ -22,8 +33,8 @@ final readonly class OpenAiClient
                 'text' => ['format' => [
                     'type' => 'json_schema', 'name' => 'hopic_reply', 'strict' => true,
                     'schema' => [
-                        'type' => 'object', 'additionalProperties' => false, 'required' => ['reply', 'handoff'],
-                        'properties' => ['reply' => ['type' => ['string', 'null']], 'handoff' => ['type' => 'boolean']],
+                        'type' => 'object', 'additionalProperties' => false,
+                        'required' => array_keys($fields), 'properties' => $fields,
                     ],
                 ]],
             ] + ($config['model'] === 'gpt-6-luna' ? ['reasoning' => ['effort' => 'none']] : []),
@@ -40,7 +51,7 @@ final readonly class OpenAiClient
             }
             foreach ($item['content'] ?? [] as $part) {
                 if (($part['type'] ?? null) === 'refusal') {
-                    return ['draft' => null, 'handoff' => true, 'inputTokens' => 0, 'outputTokens' => 0];
+                    return ['draft' => null, 'handoff' => true, 'order' => null, 'inputTokens' => 0, 'outputTokens' => 0];
                 }
                 if (($part['type'] ?? null) !== 'output_text' || !is_string($part['text'] ?? null)) {
                     continue;
@@ -49,10 +60,20 @@ final readonly class OpenAiClient
                 if (is_array($answer) && array_key_exists('reply', $answer) && (is_string($answer['reply']) || $answer['reply'] === null)
                     && is_bool($answer['handoff'] ?? null)) {
                     $draft = trim($answer['reply'] ?? '');
+                    $order = null;
+                    if ($classifyOrder && is_array($answer['order'] ?? null)
+                        && in_array($answer['order']['language'] ?? null, ['fr', 'darija', 'other'], true)
+                        && is_string($answer['order']['summary'] ?? null) && trim($answer['order']['summary']) !== '') {
+                        $order = [
+                            'language' => $answer['order']['language'],
+                            'summary' => mb_substr(trim($answer['order']['summary']), 0, 1200),
+                        ];
+                    }
 
                     return [
                         'draft' => $draft === '' ? null : mb_substr($draft, 0, 4096),
                         'handoff' => $answer['handoff'],
+                        'order' => $order,
                         'inputTokens' => (int) ($body['usage']['input_tokens'] ?? 0),
                         'outputTokens' => (int) ($body['usage']['output_tokens'] ?? 0),
                     ];

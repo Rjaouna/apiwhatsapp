@@ -5,6 +5,7 @@ namespace App\Controller;
 use App\Assistant\AgentSettings;
 use App\Assistant\OpenAiClient;
 use App\Assistant\OpenAiException;
+use App\Assistant\OrderAlertSettings;
 use App\Catalog\CsvStock;
 use App\Http\ApiInput;
 use App\Repository\OperationsRepository;
@@ -67,7 +68,7 @@ final class AutomationController extends AbstractController
     }
 
     #[Route('/api/assistant', methods: ['PUT'])]
-    public function saveAssistant(Request $request): JsonResponse
+    public function saveAssistant(Request $request, OrderAlertSettings $orderAlerts): JsonResponse
     {
         $actor = $this->guard->check($request);
         $data = $this->input->data($request);
@@ -76,7 +77,8 @@ final class AutomationController extends AbstractController
         }
         $this->agent->save($actor->getId(), $this->input->text($data, 'model', 120),
             $this->input->text($data, 'instructions', 4000), $this->input->text($data, 'key', 512), $data['enabled'],
-            array_key_exists('companyDescription', $data) ? $this->input->text($data, 'companyDescription', 4000) : null);
+            array_key_exists('companyDescription', $data) ? $this->input->text($data, 'companyDescription', 4000) : null,
+            array_key_exists('orderAlerts', $data) ? $orderAlerts->validate($data['orderAlerts']) : null);
 
         return $this->json($this->agent->status());
     }

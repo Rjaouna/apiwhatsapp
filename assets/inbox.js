@@ -61,7 +61,7 @@ export class Inbox {
         const isNew = this.data === null;
         this.data = result;
         this.before = this.history.length ? this.before : result.messages.before;
-        const newMarkers = JSON.stringify(result.messages.rows.map(m => [m.id, m.status, m.error_code, m.body]));
+        const newMarkers = JSON.stringify(result.messages.rows.map(m => [m.id, m.status, m.error_code, m.body, m.order_alert_status]));
         if (isNew || this.marker !== newMarkers) {
             this.marker = newMarkers;
             this.renderMessages(isNew);
@@ -189,6 +189,10 @@ export class Inbox {
         if (message.direction === 'outbound') footer.append(badge(message.status));
         if (inboundVoice && message.error_code === 'transcription_failed') {
             footer.append(badge('error', 'Transcription indisponible'));
+        }
+        if (message.order_alert_status) {
+            const sent = message.order_alert_status === 'sent';
+            footer.append(badge(sent ? 'success' : 'pending', sent ? 'Équipe informée par e-mail' : 'Envoi du mail à confirmer'));
         }
         if (message.error_code) footer.title = 'Code de traitement ' + message.error_code;
         bubble.append(footer);

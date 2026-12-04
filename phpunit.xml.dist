@@ -11,6 +11,8 @@
         <env name="WHATSAPP_TEST_RECIPIENTS" value="33600000001" force="true"/>
         <env name="WEBHOOK_DATA_KEY" value="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" force="true"/>
         <env name="AGENT_CONFIG_KEY" value="AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=" force="true"/>
+        <env name="MAILER_DSN" value="smtp://smtp.example.test:587?require_tls=true" force="true"/>
+        <env name="ORDER_MAIL_FROM" value="hopic@example.test" force="true"/>
     </php>
     <testsuites><testsuite name="Hopic"><directory>tests</directory></testsuite></testsuites>
 </phpunit>

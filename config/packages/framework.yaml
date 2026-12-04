@@ -45,8 +45,13 @@ framework:
             App\Message\ProcessWebhook: webhook
             App\Message\ReplyWithAssistant: webhook
             App\Message\TranscribeVoice: webhook
+    mailer:
+        dsn: '%env(MAILER_DSN)%'
+        message_bus: false
 when@test:
     framework:
         test: true
         session: { storage_factory_id: session.storage.factory.mock_file }
+        mailer:
+            dsn: 'null://null'
 

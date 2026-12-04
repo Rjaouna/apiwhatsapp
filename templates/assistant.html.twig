@@ -33,6 +33,26 @@
                 </div>
             </section>
 
+            <section id="alertes-commande" class="panel settings-panel" aria-labelledby="order-alerts-title">
+                <div class="panel-heading">
+                    <div><h2 id="order-alerts-title">Alertes de commande</h2><p>Prévenez l’équipe quand un client souhaite commander ou organiser la livraison d’une pièce précise.</p></div>
+                    <span class="metric-icon tone-violet"><i class="bi bi-envelope" aria-hidden="true"></i></span>
+                </div>
+                <div class="panel-content form-stack">
+                    <div class="form-pair">
+                        <label>Adresse e-mail 1<input class="form-control" type="email" name="orderEmail1" maxlength="254" autocomplete="off"></label>
+                        <label>Adresse e-mail 2 <span class="muted">(facultatif)</span><input class="form-control" type="email" name="orderEmail2" maxlength="254" autocomplete="off"></label>
+                    </div>
+                    <p class="field-hint">Renseignez jusqu’à deux destinataires. Laissez les deux adresses vides pour désactiver les alertes.</p>
+                    <label>Objet du mail<input class="form-control" name="orderSubject" maxlength="160"></label>
+                    <label>Texte du mail à l’équipe<textarea class="form-control" name="orderEmailBody" rows="3" maxlength="4000" aria-describedby="order-email-help"></textarea></label>
+                    <p class="field-hint" id="order-email-help">Hopic ajoute la demande, le dernier message, le contact WhatsApp et le lien vers la conversation.</p>
+                    <label>Confirmation WhatsApp en français<textarea class="form-control" name="orderReplyFrench" rows="2" maxlength="1000"></textarea></label>
+                    <label>Confirmation WhatsApp en darija<textarea class="form-control" name="orderReplyDarija" rows="2" maxlength="1000" dir="auto" lang="ar-MA"></textarea></label>
+                    <p class="field-hint">L’équipe reprend la conversation après transmission. Les autres langues utilisent une traduction du texte français.</p>
+                </div>
+            </section>
+
             <div class="agent-form-footer">
                 <div class="form-actions">
                     <button class="btn btn-primary" type="submit"><i class="bi bi-check2" aria-hidden="true"></i> Enregistrer</button>
@@ -50,10 +70,12 @@
             <div><dt>Validation de la clé</dt><dd data-assistant-key-state>—</dd></div>
             <div><dt>Dernier test</dt><dd><span data-assistant-test-state>—</span><small class="d-block muted" data-assistant-test-date hidden></small></dd></div>
             <div><dt>Réponses automatiques</dt><dd data-assistant-status>—</dd></div>
+            <div><dt>Alertes de commande</dt><dd data-order-alert-status>—</dd></div>
         </dl>
         <div class="panel-content agent-health-notes">
             <p class="inline-notice" data-assistant-test-detail hidden></p>
             <p class="inline-notice" data-assistant-storage hidden>Renseignez <code>AGENT_CONFIG_KEY</code> sur le serveur pour enregistrer la clé API sous forme chiffrée.</p>
+            <p class="inline-notice" data-order-mail-help hidden>Renseignez <code>MAILER_DSN</code> et <code>ORDER_MAIL_FROM</code> sur le serveur pour activer l’envoi de mails.</p>
             <a class="text-action" href="{{ path('app_inbox') }}"><i class="bi bi-chat-left-text" aria-hidden="true"></i> Ouvrir la messagerie <i class="bi bi-arrow-up-right" aria-hidden="true"></i></a>
         </div>
     </section>

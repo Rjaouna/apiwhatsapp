@@ -25,7 +25,8 @@ final readonly class OutgoingMessages
         private DeliveryProjector $deliveries,
     ) {}
 
-    public function send(int $conversation, ?int $actor, SendMessageInput $input, ?UploadedFile $upload = null, ?int $replyTo = null): array
+    public function send(int $conversation, ?int $actor, SendMessageInput $input, ?UploadedFile $upload = null, ?int $replyTo = null,
+        bool $orderAcknowledgment = false): array
     {
         if ($replay = $this->existing($conversation, $input->key)) {
             return $replay;
@@ -65,12 +66,17 @@ final readonly class OutgoingMessages
         // Reserve an immutable operation before starting any request that can send a message.
         $at = gmdate('Y-m-d H:i:s');
         try {
-            $id = $this->db->transactional(function () use ($conversation, $actor, $input, $body, $media, $at, $requiresConsent, $replyTo): int {
+            $id = $this->db->transactional(function () use ($conversation, $actor, $input, $body, $media, $at, $requiresConsent, $replyTo, $orderAcknowledgment): int {
                 if (!$this->db->fetchOne('SELECT id FROM conversation WHERE id = ? FOR UPDATE', [$conversation])) {
                     throw new NotFoundHttpException('Conversation introuvable.');
                 }
-                if ($replyTo !== null && !$this->conversations->canAutoReply($conversation, $replyTo)) {
-                    throw new \DomainException('La conversation ne permet plus cette réponse automatique.');
+                if ($replyTo !== null) {
+                    $eligible = $orderAcknowledgment
+                        ? $this->conversations->canSendOrderAcknowledgment($conversation, $replyTo)
+                        : $this->conversations->canAutoReply($conversation, $replyTo);
+                    if (!$eligible) {
+                        throw new \DomainException('La conversation ne permet plus cette réponse automatique.');
+                    }
                 }
                 $this->db->insert('whats_app_message', [
                     'conversation_id' => $conversation, 'request_key' => $input->key, 'direction' => 'outbound',

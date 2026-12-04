@@ -76,7 +76,7 @@ final readonly class ConversationRepository
     public function messages(int $conversation, ?int $before): array
     {
         $rows = $this->db->fetchAllAssociative(
-            'SELECT id, direction, type, body, media, status, error_code, created_at
+            'SELECT id, direction, type, body, media, status, error_code, order_alert_status, created_at
              FROM whats_app_message WHERE conversation_id = ?'.($before === null ? '' : ' AND id < ?').' ORDER BY id DESC LIMIT 41',
             $before === null ? [$conversation] : [$conversation, $before],
         );
@@ -123,6 +123,18 @@ final readonly class ConversationRepository
                  OR (direction = 'outbound' AND type = 'text' AND status IN ('sent', 'delivered', 'read')))
              ORDER BY id DESC LIMIT 8", [$conversation],
         ));
+    }
+
+    public function canSendOrderAcknowledgment(int $conversation, int $inbound): bool
+    {
+        return (bool) $this->db->fetchOne(
+            "SELECT c.id FROM conversation c JOIN whats_app_message m ON m.conversation_id = c.id
+             WHERE c.id = ? AND m.id = ? AND c.status = 'active' AND c.mode = 'human'
+             AND c.last_inbound_at > ? AND m.direction = 'inbound' AND m.order_alert_status = 'sent'
+             AND NOT EXISTS (SELECT 1 FROM whats_app_message later WHERE later.conversation_id = c.id
+                 AND later.id > m.id AND later.direction = 'outbound' AND later.status <> 'failed')",
+            [$conversation, $inbound, gmdate('Y-m-d H:i:s', time() - 86400)],
+        );
     }
 }
 

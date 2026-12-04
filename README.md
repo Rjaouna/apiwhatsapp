@@ -98,6 +98,21 @@ L’agent transmet à OpenAI le texte récent de la conversation, y compris les 
 
 Le projet OpenAI doit autoriser à la fois la transcription et la génération de réponses. Le test de connexion de l’agent vérifie la génération. Pour vérifier les deux accès, envoyez un vocal et contrôlez que le texte apparaît sous le lecteur puis qu’une réponse arrive sur WhatsApp. Si la transcription échoue, l’équipe peut écouter le vocal et répondre manuellement. Consultez les erreurs du worker dans son journal ou avec `php bin/console --env=prod messenger:failed:show`.
 
+### Alertes de commande
+
+Dans **Paramètres WhatsApp → Alertes de commande**, renseignez une ou deux adresses de l’équipe. Vous pouvez régler l’objet et le texte du mail ainsi que la confirmation WhatsApp en français et en darija. Hopic ajoute au mail le résumé, le dernier message, le contact et le lien vers la conversation. L’agent utilise le texte français comme base de traduction pour les autres langues.
+
+L’agent, lorsqu’il est activé, transmet une demande de commande ou une question de livraison ou de retrait liée à un article précis et posée avec une intention d’achat. Une demande de disponibilité seule ne déclenche pas l’alerte. La conversation passe en mode manuel et l’agent envoie la confirmation WhatsApp après acceptation du mail par le serveur SMTP. L’équipe voit le résultat sous le message du client. Une transmission incertaine reste à vérifier par l’équipe dans Hopic et ne déclenche pas un deuxième envoi automatique.
+
+Dans le `.env.local` du serveur, renseignez l’expéditeur autorisé et le serveur SMTP de votre hébergeur. Encodez les caractères réservés des identifiants dans le DSN. La valeur de développement `null://null` laisse les alertes e-mail désactivées.
+
+```dotenv
+MAILER_DSN="smtp://UTILISATEUR_ENCODE:MOT_DE_PASSE_ENCODE@smtp.example.com:587?require_tls=true"
+ORDER_MAIL_FROM=ventes@example.com
+```
+
+Le worker `webhook` effectue les deux envois. Déployez la dépendance Mailer et appliquez les migrations avant de redémarrer les workers.
+
 ## Déploiement
 
 Publiez le projet sur un serveur PHP relié à MariaDB ou MySQL. Définissez `APP_ENV=prod` et `APP_DEBUG=0` pour PHP HTTP et CLI. Injectez les secrets côté serveur. Si PHP-FPM efface les variables du processus, transmettez-les explicitement au pool ou utilisez un `.env.local` protégé en dehors de la racine publique.

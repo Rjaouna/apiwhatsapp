@@ -21,6 +21,7 @@ final readonly class AgentSettings
         private Connection $db,
         private OperationsRepository $operations,
         #[Autowire(service: 'app.agent_cipher')] private PayloadCipher $cipher,
+        private OrderAlertSettings $orderAlerts,
     ) {}
 
     public function status(): array
@@ -59,6 +60,7 @@ final readonly class AgentSettings
             'keyState' => $keyState,
             'storageReady' => $storageReady,
             'lastTest' => $lastTest,
+            'orderAlerts' => $config['orderAlerts'] + ['mailConfigured' => $this->orderAlerts->mailConfigured()],
         ];
     }
 
@@ -80,6 +82,7 @@ final readonly class AgentSettings
             'companyDescription' => $config['companyDescription'],
             'instructions' => $config['instructions'],
             'revision' => $this->credentialsRevision($config),
+            'orderAlerts' => $config['orderAlerts'],
         ];
     }
 
@@ -114,7 +117,13 @@ final readonly class AgentSettings
         return $key;
     }
 
-    public function save(int $actor, string $model, string $instructions, #[\SensitiveParameter] string $key, bool $enabled, ?string $companyDescription = null): void
+    public function orderAlertConfiguration(): array
+    {
+        return $this->stored()['orderAlerts'];
+    }
+
+    public function save(int $actor, string $model, string $instructions, #[\SensitiveParameter] string $key, bool $enabled,
+        ?string $companyDescription = null, ?array $orderAlerts = null): void
     {
         if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/D', $model)) {
             throw new \DomainException('Indiquez un identifiant de modèle OpenAI valide.');
@@ -125,9 +134,10 @@ final readonly class AgentSettings
         if (($enabled || $key !== '') && !$this->cipher->isConfigured()) {
             throw new \DomainException('Renseignez AGENT_CONFIG_KEY dans le .env.local du serveur.');
         }
-        $this->db->transactional(function () use ($actor, $model, $instructions, $key, $enabled, $companyDescription): void {
+        $this->db->transactional(function () use ($actor, $model, $instructions, $key, $enabled, $companyDescription, $orderAlerts): void {
             $current = $this->stored(lock: true);
             $companyDescription ??= $current['companyDescription'];
+            $orderAlerts ??= $current['orderAlerts'];
             $encryptedKey = $key !== '' ? $this->cipher->encrypt(['key' => $key]) : $current['encryptedKey'];
             if ($enabled && $encryptedKey === '') {
                 throw new \DomainException('Enregistrez une clé API OpenAI avant d’activer l’agent.');
@@ -137,7 +147,7 @@ final readonly class AgentSettings
             }
             $enabledSince = $enabled ? ($current['enabled'] ? $current['enabledSince'] : gmdate('Y-m-d H:i:s')) : '';
             $lastTest = $key !== '' || $model !== $current['model'] ? null : $current['lastTest'];
-            $this->persist(compact('model', 'companyDescription', 'instructions', 'enabled', 'encryptedKey', 'enabledSince', 'lastTest'));
+            $this->persist(compact('model', 'companyDescription', 'instructions', 'enabled', 'encryptedKey', 'enabledSince', 'lastTest', 'orderAlerts'));
             $this->operations->audit($actor, 'assistant.configure', 'assistant', ['enabled' => $enabled, 'model' => $model, 'key_changed' => $key !== '']);
         });
     }
@@ -145,7 +155,8 @@ final readonly class AgentSettings
     private function stored(bool $lock = false): array
     {
         $value = $this->operations->setting(self::KEY, $lock);
-        $defaults = ['model' => self::DEFAULT_MODEL, 'companyDescription' => '', 'instructions' => '', 'enabled' => false, 'enabledSince' => '', 'encryptedKey' => '', 'lastTest' => null];
+        $defaults = ['model' => self::DEFAULT_MODEL, 'companyDescription' => '', 'instructions' => '', 'enabled' => false,
+            'enabledSince' => '', 'encryptedKey' => '', 'lastTest' => null, 'orderAlerts' => OrderAlertSettings::DEFAULTS];
 
         return $value === null ? $defaults : json_decode($value, true, 16, JSON_THROW_ON_ERROR) + $defaults;
     }

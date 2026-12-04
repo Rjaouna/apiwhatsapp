@@ -55,6 +55,12 @@ final class WhatsAppMessage
     #[ORM\Column(length: 40, nullable: true)]
     public ?string $errorCode = null;
 
+    #[ORM\Column(length: 16, nullable: true)]
+    public ?string $orderAlertStatus = null;
+
+    #[ORM\Column(type: 'text', length: 65535, nullable: true)]
+    public ?string $orderAcknowledgment = null;
+
     #[ORM\Column()]
     public \DateTimeImmutable $createdAt;
 }

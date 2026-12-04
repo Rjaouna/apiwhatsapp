@@ -4,7 +4,12 @@
 {% block content %}
 <header class="page-heading heading-with-controls">
     {% include 'partials/page_title.html.twig' with {title: 'Paramètres WhatsApp', description: 'Configurez votre numéro et vérifiez la connexion à Meta.', icon: 'whatsapp'} only %}
-    <button type="button" class="btn btn-outline-secondary" data-command="configuration"><i class="bi bi-check2-square" aria-hidden="true"></i> Vérifier la configuration</button>
+    <div class="form-actions">
+        {% if is_granted('ROLE_ADMIN') %}
+            <a class="btn btn-outline-secondary" href="{{ path('app_assistant') }}#alertes-commande"><i class="bi bi-envelope" aria-hidden="true"></i> Alertes de commande</a>
+        {% endif %}
+        <button type="button" class="btn btn-outline-secondary" data-command="configuration"><i class="bi bi-check2-square" aria-hidden="true"></i> Vérifier la configuration</button>
+    </div>
 </header>
 <div class="settings-grid">
     <section class="panel settings-panel">

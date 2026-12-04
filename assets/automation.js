@@ -1,5 +1,14 @@
 import { api, badge, button, date, detailGrid, emptyRow, node, number, one, row } from './ui.js';
 
+const orderFields = {
+    email1: 'orderEmail1',
+    email2: 'orderEmail2',
+    subject: 'orderSubject',
+    emailBody: 'orderEmailBody',
+    replyFrench: 'orderReplyFrench',
+    replyDarija: 'orderReplyDarija',
+};
+
 export class Automation {
     constructor(catalog, workspace) {
         this.catalog = catalog;
@@ -38,6 +47,9 @@ export class Automation {
             fields.instructions.value = data.instructions;
             fields.enabled.checked = data.enabled;
             fields.enabled.disabled = !data.storageReady;
+            for (const [key, name] of Object.entries(orderFields)) {
+                fields[name].value = data.orderAlerts[key];
+            }
             this.renderVerification(data);
         }
         this.updateAction();
@@ -110,6 +122,14 @@ export class Automation {
         one('[data-assistant-key-state]').replaceChildren(badge(style, label));
         one('[data-assistant-storage]').hidden = data.storageReady;
         one('[data-assistant-status]').replaceChildren(badge(data.enabled ? 'active' : 'disabled', data.enabled ? 'Activées' : 'Désactivées'));
+        const {email1, email2, mailConfigured} = data.orderAlerts;
+        const recipients = [email1, email2].filter(Boolean).length;
+        const orderStatus = !recipients ? badge('disabled', 'Aucun destinataire')
+            : !mailConfigured ? badge('pending', 'SMTP à configurer')
+                : !data.enabled ? badge('disabled', 'Agent désactivé')
+                    : badge('active', recipients === 1 ? '1 destinataire' : '2 destinataires');
+        one('[data-order-alert-status]').replaceChildren(orderStatus);
+        one('[data-order-mail-help]').hidden = mailConfigured;
 
         const test = data.lastTest;
         const result = test ? badge(test.successful ? 'success' : 'failed', test.successful ? 'Réussi' : 'Échoué') : badge('disabled', 'Aucun test');
@@ -135,6 +155,7 @@ export class Automation {
         const body = this.catalog ? {path: path.value} : {
             key: key.value, model: model.value, companyDescription: companyDescription.value,
             instructions: instructions.value, enabled: enabled.checked,
+            orderAlerts: Object.fromEntries(Object.entries(orderFields).map(([field, name]) => [field, this.form.elements[name].value])),
         };
         const verify = !this.catalog && (body.key !== '' || body.model !== this.data.model);
         await this.perform('Enregistrement…', async () => {
