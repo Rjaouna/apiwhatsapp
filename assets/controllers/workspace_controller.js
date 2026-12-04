@@ -265,6 +265,7 @@ export default class WorkspaceController extends Controller {
                 case 'test-api': await this.settings.test(); break;
                 case 'test-webhook': await this.settings.testWebhook(); break;
                 case 'import-catalog': case 'test-assistant': await this.automation.runAction(); break;
+                case 'test-order-mail': await this.automation.testOrderMail(); break;
                 case 'catalog-item': this.automation.itemDetails(id); break;
                 case 'conversation-assistant': await this.inbox.toggleAssistant(); break;
             }

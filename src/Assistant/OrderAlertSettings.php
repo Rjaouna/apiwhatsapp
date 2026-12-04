@@ -36,27 +36,36 @@ final readonly class OrderAlertSettings
         return array_values(array_filter([$config['email1'], $config['email2']]));
     }
 
+    /** @return array{email1: string, email2: string} */
+    public function validateAddresses(array $values): array
+    {
+        $addresses = [
+            'email1' => $this->input->text($values, 'email1', 254),
+            'email2' => $this->input->text($values, 'email2', 254),
+        ];
+        foreach ($this->recipients($addresses) as $email) {
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                throw new \DomainException('Renseignez une adresse e-mail valide dans chaque champ destinataire.');
+            }
+        }
+        if ($addresses['email1'] !== '' && strcasecmp($addresses['email1'], $addresses['email2']) === 0) {
+            throw new \DomainException('Renseignez deux adresses différentes ou laissez le second champ vide.');
+        }
+
+        return $addresses;
+    }
+
     public function validate(mixed $values): array
     {
         if (!is_array($values)) {
             throw new \DomainException('Vérifiez les paramètres des alertes de commande.');
         }
-        $config = [
-            'email1' => $this->input->text($values, 'email1', 254),
-            'email2' => $this->input->text($values, 'email2', 254),
+        $config = $this->validateAddresses($values) + [
             'subject' => $this->input->text($values, 'subject', 160),
             'emailBody' => $this->input->text($values, 'emailBody', 4000),
             'replyFrench' => $this->input->text($values, 'replyFrench', 1000),
             'replyDarija' => $this->input->text($values, 'replyDarija', 1000),
         ];
-        foreach ($this->recipients($config) as $email) {
-            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                throw new \DomainException('Renseignez une adresse e-mail valide dans chaque champ destinataire.');
-            }
-        }
-        if ($config['email1'] !== '' && strcasecmp($config['email1'], $config['email2']) === 0) {
-            throw new \DomainException('Renseignez deux adresses différentes ou laissez le second champ vide.');
-        }
         if (strpbrk($config['subject'], "\r\n") !== false) {
             throw new \DomainException('L’objet du mail doit tenir sur une seule ligne.');
         }

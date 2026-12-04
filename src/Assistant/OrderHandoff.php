@@ -44,7 +44,6 @@ final readonly class OrderHandoff
             if ($changed !== 1) {
                 return false;
             }
-            $this->db->update('conversation', ['mode' => 'human'], ['id' => $conversation]);
             $this->operations->audit(null, 'assistant.order_reserved', 'conversation:'.$conversation);
 
             return true;

@@ -7,10 +7,13 @@ use App\Entity\User;
 use App\Message\ProcessWebhook;
 use App\Message\ReplyWithAssistant;
 use App\Message\TranscribeVoice;
+use App\Repository\ConversationRepository;
 use App\Repository\OperationsRepository;
 use App\Security\Accounts;
 use App\Dto\UserInput;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Schema\Schema;
+use Doctrine\Migrations\Version\Version;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -204,7 +207,51 @@ final class HopicApplicationTest extends WebTestCase
         self::assertSame(1, $openAiCalls);
     }
 
-    public function testOrderAlertUsesHistoryAndSendsOneEmailWithTheConfiguredDarijaReply(): void
+    public function testOrderMailButtonUsesEnteredAddressesAndShowsTheSmtpResult(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->client->request('GET', '/agent-ia');
+        self::assertSelectorExists('#alertes-commande button[data-command="test-order-mail"]');
+        self::assertSelectorExists('#alertes-commande [data-order-mail-feedback][role="status"]');
+
+        $endpoint = '/api/assistant/order-mail/test';
+        $emails = ['email1' => 'ventes@example.test', 'email2' => 'logistique@example.test'];
+        $calls = 0;
+        $mailer = $this->createMock(MailerInterface::class);
+        $mailer->expects(self::exactly(2))->method('send')->willReturnCallback(static function (Email $mail) use (&$calls, $emails): void {
+            $from = $mail->getFrom()[0]->getAddress();
+            $recipients = array_map(static fn ($address) => $address->getAddress(), $mail->getTo());
+            self::assertSame('hopic@example.test', $from);
+            self::assertSame('Hopic · Test des alertes de commande', $mail->getSubject());
+            if (++$calls === 1) {
+                self::assertSame(array_values($emails), $recipients);
+            } else {
+                self::assertSame([$emails['email1']], $recipients);
+                throw new MailTransportException('private-smtp-detail', 535);
+            }
+        });
+        self::getContainer()->set('mailer.mailer', $mailer);
+
+        $this->write('POST', $endpoint, $emails, 'jeton-invalide');
+        self::assertResponseStatusCodeSame(403);
+        $this->write('POST', $endpoint, [], $csrf);
+        self::assertResponseStatusCodeSame(422);
+        $this->write('POST', $endpoint, ['email1' => 'Adresse invalide'], $csrf);
+        self::assertResponseStatusCodeSame(422);
+
+        $this->write('POST', $endpoint, $emails, $csrf);
+        self::assertResponseIsSuccessful();
+        self::assertStringContainsString('accepté par le serveur SMTP', $this->json()['message']);
+        self::assertStringContainsString('indésirables des deux adresses', $this->json()['message']);
+        self::assertFalse($this->db->fetchOne("SELECT 1 FROM application_setting WHERE setting_key = 'assistant.config'"));
+
+        $this->write('POST', $endpoint, ['email1' => $emails['email1']], $csrf);
+        self::assertResponseStatusCodeSame(502);
+        self::assertStringContainsString('Authentification SMTP refusée', $this->json()['error']);
+        self::assertStringNotContainsString('private-smtp-detail', $this->client->getResponse()->getContent());
+    }
+
+    public function testOrderAlertSendsOneEmailAndKeepsReplyingInDarija(): void
     {
         $csrf = $this->login('ROLE_ADMIN');
         $this->client->request('GET', '/parametres/whatsapp');
@@ -228,6 +275,8 @@ final class HopicApplicationTest extends WebTestCase
         $availability = 'واش كاين الفيلتر AB-123؟';
         $delivery = 'فوقاش تقدروا توصلوه ليا لكازا؟';
         $normalReply = 'نعم، كاين.';
+        $followUp = 'واش ممكن نستلمه من المحل؟';
+        $followUpReply = 'الفريق غادي يأكد ليك إمتى تقدر تجي تاخدو.';
         $summary = 'Demande de livraison à Casablanca pour le filtre AB-123.';
         $mail = $this->createMock(MailerInterface::class);
         $mail->expects(self::once())->method('send')->with(self::callback(static function (Email $email) use ($summary, $delivery): bool {
@@ -255,6 +304,13 @@ final class HopicApplicationTest extends WebTestCase
 
                 return self::assistantResponse(null, ['language' => 'darija', 'summary' => $summary]);
             },
+            static function (string $method, string $url, array $options) use ($delivery, $followUp, $followUpReply): MockResponse {
+                $input = json_decode($options['body'], true)['input'];
+                self::assertSame("[Demande de commande déjà signalée à l’équipe]\n".$delivery, $input[3]['content']);
+                self::assertSame($followUp, $input[5]['content']);
+
+                return self::assistantResponse($followUpReply, null);
+            },
         ]);
         $meta = new MockHttpClient([
             new MockResponse('{"messages":[{"id":"wamid.availability-answer"}]}'),
@@ -263,6 +319,7 @@ final class HopicApplicationTest extends WebTestCase
 
                 return new MockResponse('{"messages":[{"id":"wamid.order-confirmation"}]}');
             },
+            new MockResponse('{"messages":[{"id":"wamid.order-follow-up-answer"}]}'),
         ]);
         self::getContainer()->set('app.openai_http_client', $openAi);
         self::getContainer()->set('app.meta_http_client', $meta);
@@ -277,16 +334,25 @@ final class HopicApplicationTest extends WebTestCase
         $second['text']['body'] = $delivery;
         $this->deliver($this->payload(['messages' => [$second]]));
         $this->drain();
-        self::assertSame('human', $this->db->fetchOne('SELECT mode FROM conversation'));
+        self::assertSame('manual', $this->db->fetchOne('SELECT mode FROM conversation'));
         self::assertSame('sent', $this->db->fetchOne("SELECT order_alert_status FROM whats_app_message WHERE wa_id = 'wamid.ask-delivery'"));
         $event = (int) $this->db->fetchOne("SELECT id FROM webhook_event WHERE external_id = 'wamid.ask-delivery'");
         self::getContainer()->get(MessageBusInterface::class)->dispatch(new ReplyWithAssistant($event));
         $this->drain();
         self::assertSame(2, $openAi->getRequestsCount());
         self::assertSame(2, $meta->getRequestsCount());
+
+        $third = $this->message('wamid.order-follow-up');
+        $third['text']['body'] = $followUp;
+        $this->deliver($this->payload(['messages' => [$third]]));
+        $this->drain();
+        self::assertSame($followUpReply, $this->db->fetchOne("SELECT body FROM whats_app_message WHERE wa_id = 'wamid.order-follow-up-answer'"));
+        self::assertNull($this->db->fetchOne("SELECT order_alert_status FROM whats_app_message WHERE wa_id = 'wamid.order-follow-up'"));
+        self::assertSame(3, $openAi->getRequestsCount());
+        self::assertSame(3, $meta->getRequestsCount());
     }
 
-    public function testOrderAlertKeepsManualFollowUpWhenSmtpDoesNotConfirmDelivery(): void
+    public function testOrderAlertKeepsTheAgentActiveWhenSmtpDoesNotConfirmDelivery(): void
     {
         $csrf = $this->login('ROLE_ADMIN');
         $this->write('PUT', '/api/assistant', [
@@ -304,13 +370,48 @@ final class HopicApplicationTest extends WebTestCase
         $this->deliver($this->payload(['messages' => [$order]]));
         $this->drain();
 
-        self::assertSame('human', $this->db->fetchOne('SELECT mode FROM conversation'));
+        self::assertSame('manual', $this->db->fetchOne('SELECT mode FROM conversation'));
         self::assertSame('unconfirmed', $this->db->fetchOne('SELECT order_alert_status FROM whats_app_message'));
         self::assertSame(0, (int) $this->db->fetchOne("SELECT COUNT(*) FROM whats_app_message WHERE direction = 'outbound'"));
         $event = (int) $this->db->fetchOne('SELECT id FROM webhook_event');
         self::getContainer()->get(MessageBusInterface::class)->dispatch(new ReplyWithAssistant($event));
         $this->drain();
         self::assertSame(1, $openAi->getRequestsCount());
+    }
+
+    public function testOrderPauseMigrationReactivatesOnlyConversationsWithAnAutomaticOrderPause(): void
+    {
+        $conversations = self::getContainer()->get(ConversationRepository::class);
+        $operations = self::getContainer()->get(OperationsRepository::class);
+        $now = gmdate('Y-m-d H:i:s');
+        $oldOrder = $conversations->open('33600000001', null, $now);
+        $manualPause = $conversations->open('33600000002', null, $now);
+        $humanHandoff = $conversations->open('33600000003', null, $now);
+        $unrelatedPause = $conversations->open('33600000004', null, $now);
+        $active = $conversations->open('33600000005', null, $now);
+        foreach ([$oldOrder, $manualPause, $humanHandoff, $unrelatedPause] as $conversation) {
+            $this->db->update('conversation', ['mode' => 'human'], ['id' => $conversation]);
+        }
+        foreach ([$oldOrder, $manualPause, $humanHandoff, $active] as $conversation) {
+            $operations->audit(null, 'assistant.order_reserved', 'conversation:'.$conversation);
+            $operations->audit(null, 'assistant.order_emailed', 'conversation:'.$conversation);
+        }
+        $operations->audit(null, 'assistant.conversation', 'conversation:'.$manualPause, ['paused' => true]);
+        $operations->audit(null, 'assistant.handoff', 'conversation:'.$humanHandoff);
+
+        $migrations = self::getContainer()->get('doctrine.migrations.dependency_factory');
+        $migration = $migrations->getMigrationRepository()
+            ->getMigration(new Version('DoctrineMigrations\\Version20261204220000'))->getMigration();
+        $migration->up(new Schema());
+        $this->db->transactional(function () use ($migration): void {
+            foreach ($migration->getSql() as $query) {
+                $this->db->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
+            }
+        });
+
+        self::assertSame([
+            $oldOrder => 'manual', $manualPause => 'human', $humanHandoff => 'human', $unrelatedPause => 'human', $active => 'manual',
+        ], $this->db->fetchAllKeyValue('SELECT id, mode FROM conversation ORDER BY id'));
     }
 
     private static function assistantResponse(?string $reply, ?array $order): MockResponse

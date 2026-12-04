@@ -16,7 +16,13 @@ export class Automation {
         this.url = catalog ? '/api/catalog' : '/api/assistant';
         this.form = one('[data-form="automation"]');
         this.action = one('[data-command="' + (catalog ? 'import-catalog' : 'test-assistant') + '"]', this.form);
-        this.form.addEventListener('input', () => this.updateAction());
+        this.orderMailAction = one('[data-command="test-order-mail"]', this.form);
+        this.form.addEventListener('input', ({target}) => {
+            this.updateAction();
+            if ([orderFields.email1, orderFields.email2].includes(target.name)) {
+                this.feedback(null, false, '[data-order-mail-feedback]');
+            }
+        });
     }
 
     async refresh(params, signal) {
@@ -148,6 +154,10 @@ export class Automation {
         this.action.disabled = this.pending || !this.data || (this.catalog
             ? !this.data.path || fields.path.value.trim() !== this.data.path
             : !this.data.keyReady || fields.key.value !== '' || fields.model.value !== this.data.model);
+        if (this.orderMailAction) {
+            this.orderMailAction.disabled = this.pending || !this.data
+                || (!fields.orderEmail1.value.trim() && !fields.orderEmail2.value.trim());
+        }
     }
 
     async submit() {
@@ -194,17 +204,28 @@ export class Automation {
         }
     }
 
-    async perform(progress, callback) {
+    async testOrderMail() {
+        const { orderEmail1, orderEmail2 } = this.form.elements;
+        if (!orderEmail1.reportValidity() || !orderEmail2.reportValidity()) return;
+        await this.perform('Envoi de l’e-mail de test…', async () => {
+            const result = await api(this.url + '/order-mail/test', {
+                method: 'POST', body: {email1: orderEmail1.value, email2: orderEmail2.value},
+            });
+            return result.message;
+        }, '[data-order-mail-feedback]');
+    }
+
+    async perform(progress, callback, selector = '[data-automation-feedback]') {
         if (this.pending) return;
         this.pending = true;
         this.updateAction();
         const fieldset = one('fieldset', this.form);
         fieldset.disabled = true;
-        this.feedback(progress);
+        this.feedback(progress, false, selector);
         try {
-            this.feedback(await callback());
+            this.feedback(await callback(), false, selector);
         } catch (error) {
-            this.feedback(error.message, true);
+            this.feedback(error.message, true, selector);
             if (error.status === 401) throw error;
         } finally {
             this.pending = false;
@@ -213,8 +234,8 @@ export class Automation {
         }
     }
 
-    feedback(message, error = false) {
-        const result = one('[data-automation-feedback]');
+    feedback(message, error = false, selector = '[data-automation-feedback]') {
+        const result = one(selector, this.form);
         result.hidden = !message;
         result.textContent = message ?? '';
         result.classList.toggle('text-danger', error);

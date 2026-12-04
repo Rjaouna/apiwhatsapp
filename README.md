@@ -102,7 +102,9 @@ Le projet OpenAI doit autoriser à la fois la transcription et la génération d
 
 Dans **Paramètres WhatsApp → Alertes de commande**, renseignez une ou deux adresses de l’équipe. Vous pouvez régler l’objet et le texte du mail ainsi que la confirmation WhatsApp en français et en darija. Hopic ajoute au mail le résumé, le dernier message, le contact et le lien vers la conversation. L’agent utilise le texte français comme base de traduction pour les autres langues.
 
-L’agent, lorsqu’il est activé, transmet une demande de commande ou une question de livraison ou de retrait liée à un article précis et posée avec une intention d’achat. Une demande de disponibilité seule ne déclenche pas l’alerte. La conversation passe en mode manuel et l’agent envoie la confirmation WhatsApp après acceptation du mail par le serveur SMTP. L’équipe voit le résultat sous le message du client. Une transmission incertaine reste à vérifier par l’équipe dans Hopic et ne déclenche pas un deuxième envoi automatique.
+Cliquez sur **Envoyer un e-mail de test** pour tester le SMTP avec les adresses saisies. Après acceptation par le serveur, cherchez **Hopic · Test des alertes de commande** dans la boîte de réception ou les indésirables de chaque destinataire.
+
+L’agent, lorsqu’il est activé, transmet une demande de commande ou une question de livraison ou de retrait liée à un article précis et posée avec une intention d’achat. Il répond normalement aux questions de disponibilité. Après acceptation du mail par le serveur SMTP, l’agent envoie la confirmation WhatsApp et reste disponible pour la suite de l’échange. Il utilise l’historique des alertes pour reconnaître les relances sur la même demande. L’équipe voit le résultat sous le message du client et peut mettre l’agent en pause depuis la messagerie. Un envoi incertain reste à vérifier par l’équipe dans Hopic.
 
 Dans le `.env.local` du serveur, renseignez l’expéditeur autorisé et le serveur SMTP de votre hébergeur. Encodez les caractères réservés des identifiants dans le DSN. La valeur de développement `null://null` laisse les alertes e-mail désactivées.
 
@@ -111,7 +113,7 @@ MAILER_DSN="smtp://UTILISATEUR_ENCODE:MOT_DE_PASSE_ENCODE@smtp.example.com:587?r
 ORDER_MAIL_FROM=ventes@example.com
 ```
 
-Le worker `webhook` effectue les deux envois. Déployez la dépendance Mailer et appliquez les migrations avant de redémarrer les workers.
+Le worker `webhook` effectue les deux envois. Déployez la dépendance Mailer et appliquez les migrations avant de redémarrer les workers. La mise à jour réactive les conversations dont le journal attribue la pause à une ancienne alerte de commande. Les pauses décidées ensuite dans la messagerie restent prioritaires.
 
 ## Déploiement
 

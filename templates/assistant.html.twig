@@ -44,12 +44,18 @@
                         <label>Adresse e-mail 2 <span class="muted">(facultatif)</span><input class="form-control" type="email" name="orderEmail2" maxlength="254" autocomplete="off"></label>
                     </div>
                     <p class="field-hint">Renseignez jusqu’à deux destinataires. Laissez les deux adresses vides pour désactiver les alertes.</p>
+                    <div class="form-actions">
+                        <button class="btn btn-outline-secondary" type="button" data-command="test-order-mail" disabled>
+                            <i class="bi bi-envelope-check" aria-hidden="true"></i> Envoyer un e-mail de test
+                        </button>
+                    </div>
+                    <p class="inline-notice" data-order-mail-feedback role="status" hidden></p>
                     <label>Objet du mail<input class="form-control" name="orderSubject" maxlength="160"></label>
                     <label>Texte du mail à l’équipe<textarea class="form-control" name="orderEmailBody" rows="3" maxlength="4000" aria-describedby="order-email-help"></textarea></label>
                     <p class="field-hint" id="order-email-help">Hopic ajoute la demande, le dernier message, le contact WhatsApp et le lien vers la conversation.</p>
                     <label>Confirmation WhatsApp en français<textarea class="form-control" name="orderReplyFrench" rows="2" maxlength="1000"></textarea></label>
                     <label>Confirmation WhatsApp en darija<textarea class="form-control" name="orderReplyDarija" rows="2" maxlength="1000" dir="auto" lang="ar-MA"></textarea></label>
-                    <p class="field-hint">L’équipe reprend la conversation après transmission. Les autres langues utilisent une traduction du texte français.</p>
+                    <p class="field-hint">L’agent continue de répondre après l’alerte. Les autres langues utilisent une traduction du texte français.</p>
                 </div>
             </section>
 

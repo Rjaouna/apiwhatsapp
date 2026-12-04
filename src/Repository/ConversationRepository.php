@@ -118,7 +118,7 @@ final readonly class ConversationRepository
     public function assistantHistory(int $conversation): array
     {
         return array_reverse($this->db->fetchAllAssociative(
-            "SELECT direction, type, body FROM whats_app_message WHERE conversation_id = ? AND TRIM(body) <> ''
+            "SELECT direction, type, body, order_alert_status FROM whats_app_message WHERE conversation_id = ? AND TRIM(body) <> ''
              AND ((direction = 'inbound' AND type IN ('text', 'audio'))
                  OR (direction = 'outbound' AND type = 'text' AND status IN ('sent', 'delivered', 'read')))
              ORDER BY id DESC LIMIT 8", [$conversation],
@@ -129,7 +129,7 @@ final readonly class ConversationRepository
     {
         return (bool) $this->db->fetchOne(
             "SELECT c.id FROM conversation c JOIN whats_app_message m ON m.conversation_id = c.id
-             WHERE c.id = ? AND m.id = ? AND c.status = 'active' AND c.mode = 'human'
+             WHERE c.id = ? AND m.id = ? AND c.status = 'active' AND c.mode <> 'human'
              AND c.last_inbound_at > ? AND m.direction = 'inbound' AND m.order_alert_status = 'sent'
              AND NOT EXISTS (SELECT 1 FROM whats_app_message later WHERE later.conversation_id = c.id
                  AND later.id > m.id AND later.direction = 'outbound' AND later.status <> 'failed')",

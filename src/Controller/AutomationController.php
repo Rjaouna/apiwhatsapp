@@ -11,9 +11,12 @@ use App\Http\ApiInput;
 use App\Repository\OperationsRepository;
 use App\Security\WriteGuard;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
+use Symfony\Component\Mailer\Exception\ExceptionInterface as MailerException;
+use Symfony\Component\Mime\Email;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
@@ -81,6 +84,41 @@ final class AutomationController extends AbstractController
             array_key_exists('orderAlerts', $data) ? $orderAlerts->validate($data['orderAlerts']) : null);
 
         return $this->json($this->agent->status());
+    }
+
+    #[Route('/api/assistant/order-mail/test', methods: ['POST'])]
+    public function testOrderMail(Request $request, OrderAlertSettings $settings,
+        #[AutowireServiceClosure('mailer.mailer')] \Closure $mailer): JsonResponse
+    {
+        $actor = $this->guard->check($request);
+        $recipients = $settings->recipients($settings->validateAddresses($this->input->data($request)));
+        if ($recipients === []) {
+            throw new \DomainException('Saisissez au moins une adresse e-mail pour le test.');
+        }
+        if (!$settings->mailConfigured()) {
+            throw new \DomainException('Renseignez MAILER_DSN et ORDER_MAIL_FROM sur le serveur avant de lancer le test.');
+        }
+
+        $subject = 'Hopic · Test des alertes de commande';
+        try {
+            $mailer()->send((new Email())->from($settings->from)->to(...$recipients)->subject($subject)
+                ->text("Bonjour,\n\nLa réception de cet e-mail confirme que cette adresse peut recevoir les messages de test de Hopic.\n\nL’équipe Hopic"));
+        } catch (MailerException $error) {
+            $smtpCode = (int) $error->getCode();
+            $message = match ($smtpCode) {
+                535 => 'Authentification SMTP refusée. Vérifiez les identifiants de la boîte d’envoi.',
+                550, 551, 553 => 'Le serveur SMTP a refusé une adresse d’expédition ou de réception.',
+                default => 'Le serveur SMTP n’a pas confirmé le test. Vérifiez la configuration serveur et les adresses saisies.',
+            };
+            $this->operations->audit($actor->getId(), 'assistant.order_test_failed', 'assistant', ['smtp_code' => $smtpCode]);
+
+            return $this->json(['error' => $message], 502);
+        }
+        $this->operations->audit($actor->getId(), 'assistant.order_test_sent', 'assistant', ['count' => count($recipients)]);
+
+        $mailboxes = count($recipients) === 1 ? 'la boîte de réception et les indésirables' : 'les boîtes de réception et les indésirables des deux adresses';
+
+        return $this->json(['message' => 'E-mail de test accepté par le serveur SMTP. Cherchez « '.$subject.' » dans '.$mailboxes.'.']);
     }
 
     #[Route('/api/assistant/test', methods: ['POST'])]
