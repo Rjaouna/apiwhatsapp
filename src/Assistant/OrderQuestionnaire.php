@@ -33,9 +33,13 @@ final readonly class OrderQuestionnaire
         ]);
     }
 
-    /** @return array{state: ?array, draft: ?string, complete: bool, offTopic?: bool} */
+    /** @return array{state: ?array, draft: ?string, complete: bool, preserveState?: bool} */
     public function review(int $conversation, array $message, array $state): array
     {
+        $config = $this->settings->configuration();
+        if (($greeting = ReplyStyle::greeting($message['body'])) !== null) {
+            return ['state' => $state, 'draft' => $greeting, 'complete' => false, 'preserveState' => true];
+        }
         $index = count($state['answers']);
         $current = $state['questions'][$index];
         $asked = $state['askedMessageId'] === null ? false : $this->db->fetchOne(
@@ -44,7 +48,6 @@ final readonly class OrderQuestionnaire
             [$state['askedMessageId'], $conversation, $message['id']],
         );
         $next = is_string($asked) ? ($state['questions'][$index + 1] ?? null) : null;
-        $config = $this->settings->configuration();
         $config['orderQuestionnaire'] = true;
         $config['customerMessage'] = $message['body'];
         $instructions = <<<'TEXT'
@@ -72,7 +75,7 @@ final readonly class OrderQuestionnaire
         }
         $answer = $this->client->respond($config, $style."\n\n".$instructions."\n\n".ReplyStyle::TOPIC_RULES, $input);
         if ($answer['offTopic']) {
-            return ['state' => $state, 'draft' => $answer['draft'], 'complete' => false, 'offTopic' => true];
+            return ['state' => $state, 'draft' => $answer['draft'], 'complete' => false, 'preserveState' => true];
         }
         $status = $answer['questionStatus'] ?? null;
         if ($status === 'answered' && is_string($asked)) {

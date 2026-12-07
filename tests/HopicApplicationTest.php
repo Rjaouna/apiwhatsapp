@@ -250,7 +250,7 @@ final class HopicApplicationTest extends WebTestCase
         self::assertStringNotContainsString('private-smtp-detail', $this->client->getResponse()->getContent());
     }
 
-    public function testDarijaGreetingsUseTheClientsScriptAndKeepProductRequestsInTheAssistant(): void
+    public function testGreetingsAndCourtesyUseTheClientsLanguageAndKeepProductRequestsInTheAssistant(): void
     {
         $csrf = $this->login('ROLE_ADMIN');
         $this->write('PUT', '/api/assistant', [
@@ -258,8 +258,16 @@ final class HopicApplicationTest extends WebTestCase
             'orderAlerts' => ['email1' => 'ventes@example.test'],
         ], $csrf);
         self::assertResponseIsSuccessful();
-        $productRequest = 'Salam, 3ndkom filtre dyal Clio 4 ?';
+        $productRequest = 'Salam khoya Hamza ca va ? 3ndkom filtre dyal Clio 4 ?';
         $clarification = '3afak, chno l3am dyal la Clio ?';
+        $exchanges = [
+            ['Salam 👋', 'Wa 3likom salam ! Kifach n9der n3awnek ?'],
+            ['Salam khoya hamza ca va ?', 'Wa 3likom salam ! Labas hamdoullah. Kifach n9der n3awnek ?'],
+            ['السّــلام عليكم !', 'وعليكم السلام! كيفاش نقدر نعاونك؟'],
+            ['سلام خويا حمزة لاباس؟', 'وعليكم السلام! لاباس الحمد لله. كيفاش نقدر نعاونك؟'],
+            ['Bonjour, ça va ?', 'Ça va, merci ! Comment je peux vous aider ?'],
+            [$productRequest, $clarification],
+        ];
         $openAi = new MockHttpClient(static function (string $method, string $url, array $options) use ($productRequest, $clarification): MockResponse {
             $input = json_decode($options['body'], true);
             self::assertSame($productRequest, end($input['input'])['content']);
@@ -269,28 +277,24 @@ final class HopicApplicationTest extends WebTestCase
             return self::assistantResponse($clarification, null);
         });
         self::getContainer()->set('app.openai_http_client', $openAi);
-        $meta = new MockHttpClient([
-            new MockResponse('{"messages":[{"id":"wamid.salam-latin"}]}'),
-            new MockResponse('{"messages":[{"id":"wamid.salam-arabic"}]}'),
-            new MockResponse('{"messages":[{"id":"wamid.salam-product"}]}'),
-        ]);
-        self::getContainer()->set('app.meta_http_client', $meta);
+        $meta = [];
+        foreach (array_keys($exchanges) as $index) {
+            $meta[] = new MockResponse(json_encode(['messages' => [['id' => 'wamid.greeting-reply-'.$index]]], JSON_THROW_ON_ERROR));
+        }
+        self::getContainer()->set('app.meta_http_client', new MockHttpClient($meta));
         $mail = $this->createMock(MailerInterface::class);
         $mail->expects(self::never())->method('send');
         self::getContainer()->set('mailer.mailer', $mail);
 
-        foreach (['Salam 👋', 'السّــلام عليكم !', $productRequest] as $index => $content) {
+        foreach ($exchanges as $index => [$content]) {
             $message = $this->message('wamid.greeting-'.$index);
             $message['text']['body'] = $content;
             $this->deliver($this->payload(['messages' => [$message]]));
             $this->drain();
-            self::assertSame($index === 2 ? 1 : 0, $openAi->getRequestsCount());
+            self::assertSame($content === $productRequest ? 1 : 0, $openAi->getRequestsCount());
         }
-        self::assertSame([
-            'Wa 3likom salam ! Kifach n9der n3awnek ?',
-            'وعليكم السلام! كيفاش نقدر نعاونك؟',
-            $clarification,
-        ], $this->db->fetchFirstColumn("SELECT body FROM whats_app_message WHERE direction = 'outbound' ORDER BY id"));
+        self::assertSame(array_column($exchanges, 1),
+            $this->db->fetchFirstColumn("SELECT body FROM whats_app_message WHERE direction = 'outbound' ORDER BY id"));
     }
 
     public function testAssistantDeclinesOffTopicRequestsInTheClientsLanguage(): void
@@ -382,7 +386,8 @@ final class HopicApplicationTest extends WebTestCase
         }
         self::getContainer()->set('app.openai_http_client', new MockHttpClient($ai));
         $meta = [];
-        foreach ([$askCity, 'Sme7 lia, ana mchghoul daba.', $clarifyCity, $askQuantity, 'شكراً، الفريق ديالنا غادي يتاصل بيك فأقرب وقت باش يكمل معاك الطلب.'] as $index => $reply) {
+        foreach ([$askCity, 'Wa 3likom salam ! Labas hamdoullah. Kifach n9der n3awnek ?',
+            'Sme7 lia, ana mchghoul daba.', $clarifyCity, $askQuantity, 'شكراً، الفريق ديالنا غادي يتاصل بيك فأقرب وقت باش يكمل معاك الطلب.'] as $index => $reply) {
             $meta[] = static function (string $method, string $url, array $options) use ($index, $reply): MockResponse {
                 self::assertSame($reply, json_decode($options['body'], true)['text']['body']);
 
@@ -407,6 +412,13 @@ final class HopicApplicationTest extends WebTestCase
             $this->drain();
             self::assertSame($index === array_key_last($steps) ? 1 : 0, $sent);
             if ($index === 0) {
+                $snapshot = $this->db->fetchOne('SELECT order_questionnaire FROM conversation');
+                $greeting = $this->message('wamid.questionnaire-greeting');
+                $greeting['text']['body'] = 'Salam khoya hamza ca va ?';
+                $this->deliver($this->payload(['messages' => [$greeting]]));
+                $this->drain();
+                self::assertSame($snapshot, $this->db->fetchOne('SELECT order_questionnaire FROM conversation'));
+                self::assertSame(0, $sent);
                 $edited = array_fill(0, 20, 'Question pour les prochaines commandes ?');
                 $this->write('PUT', '/api/assistant', $config + ['orderAlerts' => ['questions' => $edited] + $alerts], $csrf);
                 self::assertResponseIsSuccessful();

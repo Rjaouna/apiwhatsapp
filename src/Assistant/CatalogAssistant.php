@@ -21,7 +21,7 @@ final readonly class CatalogAssistant implements ConversationAssistant
         $config = $this->settings->configuration();
         $messages = $this->conversations->assistantHistory($conversationId);
         $latest = end($messages);
-        if (($latest['direction'] ?? null) === 'inbound' && ($greeting = ReplyStyle::darijaGreeting($latest['body'])) !== null) {
+        if (($latest['direction'] ?? null) === 'inbound' && ($greeting = ReplyStyle::greeting($latest['body'])) !== null) {
             return ['draft' => $greeting, 'handoff' => false, 'order' => null, 'inputTokens' => 0, 'outputTokens' => 0];
         }
         $config['customerMessage'] = $latest['body'] ?? '';
