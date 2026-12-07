@@ -20,6 +20,11 @@ final readonly class CatalogAssistant implements ConversationAssistant
     {
         $config = $this->settings->configuration();
         $messages = $this->conversations->assistantHistory($conversationId);
+        $latest = end($messages);
+        if (($latest['direction'] ?? null) === 'inbound' && ($greeting = ReplyStyle::darijaGreeting($latest['body'])) !== null) {
+            return ['draft' => $greeting, 'handoff' => false, 'order' => null, 'inputTokens' => 0, 'outputTokens' => 0];
+        }
+        $config['customerMessage'] = $latest['body'] ?? '';
         $queries = array_column(array_filter(array_reverse($messages), static fn (array $message): bool => $message['direction'] === 'inbound'), 'body');
         $catalog = [];
         foreach ($this->stock->search(implode(' ', array_slice($queries, 0, 3))) as $item) {
@@ -34,6 +39,7 @@ final readonly class CatalogAssistant implements ConversationAssistant
         }
         $rules = <<<'TEXT'
             Tu es l’assistant WhatsApp de Hopic, vendeur de pièces automobiles. Réponds brièvement dans la langue du client.
+            Si le client dit juste bonjour, salue-le et demande-lui comment l’aider. Une salutation seule ne donne aucune indication sur la pièce recherchée ou l’intention de commander.
             Le catalogue est la seule source des références, des prix et du stock. Cite ces informations seulement pour les articles pertinents du catalogue.
             Une quantité à zéro indique un article indisponible. Un prix à zéro doit être confirmé avant d’annoncer un prix au client.
             Respecte les informations de la présentation de l’entreprise. Lorsqu’une information sur l’entreprise manque, demande une précision ou propose le relais à un collaborateur.
@@ -66,7 +72,7 @@ final readonly class CatalogAssistant implements ConversationAssistant
             $input[] = ['role' => $message['direction'] === 'inbound' ? 'user' : 'assistant', 'content' => $content];
         }
 
-        $instructions = $rules;
+        $instructions = $rules."\n\n".ReplyStyle::INSTRUCTIONS;
         if ($config['companyDescription'] !== '') {
             $instructions .= "\n\nPrésentation de l’entreprise\n".$config['companyDescription'];
         }
@@ -88,6 +94,6 @@ final readonly class CatalogAssistant implements ConversationAssistant
             $instructions .= "\nConfirmation à traduire pour les autres langues\n".$alerts['replyFrench'];
         }
 
-        return $this->client->respond($config, $instructions, $input);
+        return $this->client->respond($config, $instructions."\n\n".ReplyStyle::TOPIC_RULES, $input);
     }
 }

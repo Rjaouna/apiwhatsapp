@@ -16,6 +16,10 @@ final readonly class OpenAiClient
     public function respond(#[\SensitiveParameter] array $config, string $instructions, array $input): array
     {
         $fields = ['reply' => ['type' => ['string', 'null']], 'handoff' => ['type' => 'boolean']];
+        $customerMessage = $config['customerMessage'] ?? null;
+        if ($customerMessage !== null) {
+            $fields['offTopicLanguage'] = ['type' => ['string', 'null'], 'enum' => [null, ...array_keys(ReplyStyle::OFF_TOPIC_REPLIES)]];
+        }
         if ($config['orderQuestionnaire'] ?? false) {
             $fields['questionStatus'] = ['type' => 'string', 'enum' => ['answered', 'clarify', 'cancelled']];
         }
@@ -54,7 +58,11 @@ final readonly class OpenAiClient
             }
             foreach ($item['content'] ?? [] as $part) {
                 if (($part['type'] ?? null) === 'refusal') {
-                    return ['draft' => null, 'handoff' => true, 'order' => null, 'inputTokens' => 0, 'outputTokens' => 0];
+                    return [
+                        'draft' => $customerMessage === null ? null : ReplyStyle::OFF_TOPIC_REPLIES[ReplyStyle::offTopicLanguage($customerMessage)],
+                        'handoff' => $customerMessage === null, 'order' => null, 'offTopic' => $customerMessage !== null,
+                        'inputTokens' => 0, 'outputTokens' => 0,
+                    ];
                 }
                 if (($part['type'] ?? null) !== 'output_text' || !is_string($part['text'] ?? null)) {
                     continue;
@@ -62,9 +70,14 @@ final readonly class OpenAiClient
                 $answer = json_decode($part['text'], true);
                 if (is_array($answer) && array_key_exists('reply', $answer) && (is_string($answer['reply']) || $answer['reply'] === null)
                     && is_bool($answer['handoff'] ?? null)) {
-                    $draft = trim($answer['reply'] ?? '');
+                    $offTopic = $customerMessage === null ? null : ($answer['offTopicLanguage'] ?? null);
+                    if ($customerMessage !== null && (!array_key_exists('offTopicLanguage', $answer)
+                        || ($offTopic !== null && (!is_string($offTopic) || !isset(ReplyStyle::OFF_TOPIC_REPLIES[$offTopic]))))) {
+                        continue;
+                    }
+                    $draft = $offTopic === null ? trim($answer['reply'] ?? '') : ReplyStyle::OFF_TOPIC_REPLIES[$offTopic];
                     $order = null;
-                    if ($classifyOrder && is_array($answer['order'] ?? null)
+                    if ($offTopic === null && $classifyOrder && is_array($answer['order'] ?? null)
                         && in_array($answer['order']['language'] ?? null, ['fr', 'darija', 'other'], true)
                         && is_string($answer['order']['summary'] ?? null) && trim($answer['order']['summary']) !== '') {
                         $order = [
@@ -75,8 +88,9 @@ final readonly class OpenAiClient
 
                     return [
                         'draft' => $draft === '' ? null : mb_substr($draft, 0, 4096),
-                        'handoff' => $answer['handoff'],
+                        'handoff' => $offTopic === null && $answer['handoff'],
                         'order' => $order,
+                        'offTopic' => $offTopic !== null,
                         'questionStatus' => $answer['questionStatus'] ?? null,
                         'inputTokens' => (int) ($body['usage']['input_tokens'] ?? 0),
                         'outputTokens' => (int) ($body['usage']['output_tokens'] ?? 0),

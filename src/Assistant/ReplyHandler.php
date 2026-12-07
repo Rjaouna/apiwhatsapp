@@ -81,8 +81,9 @@ final readonly class ReplyHandler
             return;
         }
         if ($turn !== null && !$turn['complete']) {
-            $this->sendReply($conversation, $inbound, $key, $turn['draft'], onReserve:
-                fn (int $outbound) => $this->questionnaire->save($conversation, $previous, $turn['state'], $outbound));
+            $onReserve = ($turn['offTopic'] ?? false) ? null
+                : fn (int $outbound) => $this->questionnaire->save($conversation, $previous, $turn['state'], $outbound);
+            $this->sendReply($conversation, $inbound, $key, $turn['draft'], onReserve: $onReserve);
             return;
         }
         $completed = $turn['state'] ?? null;

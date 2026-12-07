@@ -170,9 +170,7 @@ final class HopicApplicationTest extends WebTestCase
             self::assertStringContainsString("Consignes de réponse\nDemander la référence du filtre.", $request['instructions']);
             self::assertStringNotContainsString('33600000001', json_encode($request['input']));
 
-            return new MockResponse(json_encode(['status' => 'completed', 'output' => [[
-                'type' => 'message', 'content' => [['type' => 'output_text', 'text' => '{"reply":"Le filtre est disponible à 125,50 MAD.","handoff":false}']],
-            ]]], JSON_THROW_ON_ERROR));
+            return self::assistantResponse('Le filtre est disponible à 125,50 MAD.', null);
         }));
         $this->write('POST', '/api/assistant/test', [], $csrf);
         self::assertResponseIsSuccessful();
@@ -252,6 +250,95 @@ final class HopicApplicationTest extends WebTestCase
         self::assertStringNotContainsString('private-smtp-detail', $this->client->getResponse()->getContent());
     }
 
+    public function testDarijaGreetingsUseTheClientsScriptAndKeepProductRequestsInTheAssistant(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->write('PUT', '/api/assistant', [
+            'key' => 'sk-fake-key-for-local-test', 'model' => 'gpt-4.1-mini', 'enabled' => true,
+            'orderAlerts' => ['email1' => 'ventes@example.test'],
+        ], $csrf);
+        self::assertResponseIsSuccessful();
+        $productRequest = 'Salam, 3ndkom filtre dyal Clio 4 ?';
+        $clarification = '3afak, chno l3am dyal la Clio ?';
+        $openAi = new MockHttpClient(static function (string $method, string $url, array $options) use ($productRequest, $clarification): MockResponse {
+            $input = json_decode($options['body'], true);
+            self::assertSame($productRequest, end($input['input'])['content']);
+            self::assertStringContainsString('En darija marocaine, garde son alphabet', $input['instructions']);
+            self::assertStringContainsString('3afak, sift lia la référence ila 3ndek.', $input['instructions']);
+
+            return self::assistantResponse($clarification, null);
+        });
+        self::getContainer()->set('app.openai_http_client', $openAi);
+        $meta = new MockHttpClient([
+            new MockResponse('{"messages":[{"id":"wamid.salam-latin"}]}'),
+            new MockResponse('{"messages":[{"id":"wamid.salam-arabic"}]}'),
+            new MockResponse('{"messages":[{"id":"wamid.salam-product"}]}'),
+        ]);
+        self::getContainer()->set('app.meta_http_client', $meta);
+        $mail = $this->createMock(MailerInterface::class);
+        $mail->expects(self::never())->method('send');
+        self::getContainer()->set('mailer.mailer', $mail);
+
+        foreach (['Salam 👋', 'السّــلام عليكم !', $productRequest] as $index => $content) {
+            $message = $this->message('wamid.greeting-'.$index);
+            $message['text']['body'] = $content;
+            $this->deliver($this->payload(['messages' => [$message]]));
+            $this->drain();
+            self::assertSame($index === 2 ? 1 : 0, $openAi->getRequestsCount());
+        }
+        self::assertSame([
+            'Wa 3likom salam ! Kifach n9der n3awnek ?',
+            'وعليكم السلام! كيفاش نقدر نعاونك؟',
+            $clarification,
+        ], $this->db->fetchFirstColumn("SELECT body FROM whats_app_message WHERE direction = 'outbound' ORDER BY id"));
+    }
+
+    public function testAssistantDeclinesOffTopicRequestsInTheClientsLanguage(): void
+    {
+        $csrf = $this->login('ROLE_ADMIN');
+        $this->write('PUT', '/api/assistant', [
+            'key' => 'sk-fake-key-for-local-test', 'model' => 'gpt-4.1-mini', 'enabled' => true,
+            'orderAlerts' => ['email1' => 'ventes@example.test'],
+        ], $csrf);
+        self::assertResponseIsSuccessful();
+        $messages = ['Raconte-moi une blague.', 'شكون ربح الماتش؟', 'Wach kayna chta lyoum ?', 'هضر معايا على شي موضوع آخر.'];
+        $languages = ['fr', 'darija_ar', 'darija_latn', null];
+        $index = 0;
+        $openAi = new MockHttpClient(static function (string $method, string $url, array $options) use (&$index, $messages, $languages): MockResponse {
+            $request = json_decode($options['body'], true);
+            self::assertSame($messages[$index], end($request['input'])['content']);
+            self::assertContains('offTopicLanguage', $request['text']['format']['schema']['required']);
+            self::assertStringContainsString('une réponse à la partie Hopic seulement', $request['instructions']);
+            $language = $languages[$index++];
+            if ($language === null) {
+                return new MockResponse('{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"Refus simulé"}]}]}');
+            }
+
+            return self::assistantResponse('Réponse hors sujet à écarter.', ['summary' => 'Alerte à écarter', 'language' => 'fr'],
+                offTopicLanguage: $language, handoff: true);
+        });
+        self::getContainer()->set('app.openai_http_client', $openAi);
+        $meta = [];
+        foreach (array_keys($messages) as $key) {
+            $meta[] = new MockResponse(json_encode(['messages' => [['id' => 'wamid.refusal-'.$key]]], JSON_THROW_ON_ERROR));
+        }
+        self::getContainer()->set('app.meta_http_client', new MockHttpClient($meta));
+        $mail = $this->createMock(MailerInterface::class);
+        $mail->expects(self::never())->method('send');
+        self::getContainer()->set('mailer.mailer', $mail);
+
+        foreach ($messages as $key => $body) {
+            $message = $this->message('wamid.off-topic-'.$key);
+            $message['text']['body'] = $body;
+            $this->deliver($this->payload(['messages' => [$message]]));
+            $this->drain();
+        }
+        self::assertSame([
+            'Je suis désolé, je suis occupé.', 'سمح ليا، أنا مشغول دابا.', 'Sme7 lia, ana mchghoul daba.', 'سمح ليا، أنا مشغول دابا.',
+        ], $this->db->fetchFirstColumn("SELECT body FROM whats_app_message WHERE direction = 'outbound' ORDER BY id"));
+        self::assertSame('manual', $this->db->fetchOne('SELECT mode FROM conversation'));
+    }
+
     public function testOrderQuestionnaireWaitsForAnswersAndIncludesThemInTheAlert(): void
     {
         $csrf = $this->login('ROLE_ADMIN');
@@ -260,7 +347,7 @@ final class HopicApplicationTest extends WebTestCase
         $city = 'Dans quelle ville souhaitez-vous être livré ?';
         $quantity = 'Combien de filtres souhaitez-vous commander ?';
         $alerts = ['email1' => 'ventes@example.test', 'questions' => [$city, $quantity]];
-        $config = ['model' => 'gpt-4.1-mini', 'enabled' => true];
+        $config = ['model' => 'gpt-4.1-mini', 'enabled' => true, 'instructions' => 'Pour la ville, utilise « Chno smit lmdina 3afak ? »'];
         $this->write('PUT', '/api/assistant', $config + ['orderAlerts' => $alerts, 'key' => 'sk-fake-key-for-local-test'], $csrf);
         self::assertResponseIsSuccessful();
         self::assertSame([$city, $quantity], $this->json()['orderAlerts']['questions']);
@@ -271,28 +358,31 @@ final class HopicApplicationTest extends WebTestCase
         $askQuantity = 'Ch7al mn filtre bghiti ?';
         $order = ['language' => 'darija', 'summary' => 'Commande du filtre AB-123.'];
         $steps = [
-            [$intent, $city, null, null, 'clarify', $askCity],
-            ['Wakha', $city, $askCity, $quantity, 'clarify', $clarifyCity],
-            ['Casablanca', $city, $clarifyCity, $quantity, 'answered', $askQuantity],
-            ['Joj', $quantity, $askQuantity, null, 'answered', null],
+            [$intent, $city, null, null, 'clarify', $askCity, null],
+            ['Chno résultat dyal lmatch ?', $city, $askCity, $quantity, 'answered', null, 'darija_latn'],
+            ['Wakha', $city, $askCity, $quantity, 'clarify', $clarifyCity, null],
+            ['Casablanca', $city, $clarifyCity, $quantity, 'answered', $askQuantity, null],
+            ['Joj', $quantity, $askQuantity, null, 'answered', null, null],
         ];
         $ai = [self::assistantResponse(null, $order)];
-        foreach ($steps as [$latest, $current, $asked, $next, $status, $draft]) {
-            $ai[] = static function (string $method, string $url, array $options) use ($latest, $current, $asked, $next, $status, $draft): MockResponse {
+        foreach ($steps as [$latest, $current, $asked, $next, $status, $draft, $offTopic]) {
+            $ai[] = static function (string $method, string $url, array $options) use ($latest, $current, $asked, $next, $status, $draft, $offTopic): MockResponse {
                 $request = json_decode($options['body'], true);
                 self::assertContains('questionStatus', $request['text']['format']['schema']['required']);
                 self::assertStringContainsString('langue, l’alphabet et le registre du client', $request['instructions']);
+                self::assertStringContainsString('En darija marocaine, garde son alphabet', $request['instructions']);
+                self::assertStringContainsString('Chno smit lmdina 3afak ?', $request['instructions']);
                 $context = json_decode(end($request['input'])['content'], true);
                 self::assertSame([$latest, $current, $asked, $next], [
                     $context['dernier_message'], $context['question_actuelle'], $context['question_envoyee'], $context['question_suivante'],
                 ]);
 
-                return self::assistantResponse($draft, null, $status);
+                return self::assistantResponse($draft, null, $status, $offTopic);
             };
         }
         self::getContainer()->set('app.openai_http_client', new MockHttpClient($ai));
         $meta = [];
-        foreach ([$askCity, $clarifyCity, $askQuantity, 'شكراً، الفريق ديالنا غادي يتاصل بيك فأقرب وقت باش يكمل معاك الطلب.'] as $index => $reply) {
+        foreach ([$askCity, 'Sme7 lia, ana mchghoul daba.', $clarifyCity, $askQuantity, 'شكراً، الفريق ديالنا غادي يتاصل بيك فأقرب وقت باش يكمل معاك الطلب.'] as $index => $reply) {
             $meta[] = static function (string $method, string $url, array $options) use ($index, $reply): MockResponse {
                 self::assertSame($reply, json_decode($options['body'], true)['text']['body']);
 
@@ -315,7 +405,7 @@ final class HopicApplicationTest extends WebTestCase
             $message['text']['body'] = $latest;
             $this->deliver($this->payload(['messages' => [$message]]));
             $this->drain();
-            self::assertSame($index === 3 ? 1 : 0, $sent);
+            self::assertSame($index === array_key_last($steps) ? 1 : 0, $sent);
             if ($index === 0) {
                 $edited = array_fill(0, 20, 'Question pour les prochaines commandes ?');
                 $this->write('PUT', '/api/assistant', $config + ['orderAlerts' => ['questions' => $edited] + $alerts], $csrf);
@@ -324,8 +414,9 @@ final class HopicApplicationTest extends WebTestCase
             }
         }
         self::assertNull($this->db->fetchOne('SELECT order_questionnaire FROM conversation'));
-        self::assertSame('sent', $this->db->fetchOne("SELECT order_alert_status FROM whats_app_message WHERE wa_id = 'wamid.questionnaire-3'"));
-        $event = (int) $this->db->fetchOne("SELECT id FROM webhook_event WHERE external_id = 'wamid.questionnaire-3'");
+        $lastId = 'wamid.questionnaire-'.array_key_last($steps);
+        self::assertSame('sent', $this->db->fetchOne('SELECT order_alert_status FROM whats_app_message WHERE wa_id = ?', [$lastId]));
+        $event = (int) $this->db->fetchOne('SELECT id FROM webhook_event WHERE external_id = ?', [$lastId]);
         self::getContainer()->get(MessageBusInterface::class)->dispatch(new ReplyWithAssistant($event));
         $this->drain();
         self::assertSame(1, $sent);
@@ -512,11 +603,13 @@ final class HopicApplicationTest extends WebTestCase
         ], $this->db->fetchAllKeyValue('SELECT id, mode FROM conversation ORDER BY id'));
     }
 
-    private static function assistantResponse(?string $reply, ?array $order, ?string $questionStatus = null): MockResponse
+    private static function assistantResponse(?string $reply, ?array $order, ?string $questionStatus = null,
+        ?string $offTopicLanguage = null, bool $handoff = false): MockResponse
     {
         return new MockResponse(json_encode(['status' => 'completed', 'output' => [[
             'type' => 'message', 'content' => [['type' => 'output_text',
-                'text' => json_encode(['reply' => $reply, 'handoff' => false, 'order' => $order, 'questionStatus' => $questionStatus], JSON_THROW_ON_ERROR)]],
+                'text' => json_encode(['reply' => $reply, 'handoff' => $handoff, 'order' => $order,
+                    'questionStatus' => $questionStatus, 'offTopicLanguage' => $offTopicLanguage], JSON_THROW_ON_ERROR)]],
         ]]], JSON_THROW_ON_ERROR));
     }
 
@@ -553,10 +646,7 @@ final class HopicApplicationTest extends WebTestCase
             self::assertStringContainsString('125.50', $input[0]['content']);
             self::assertSame("[Transcription d’un vocal WhatsApp]\n".$transcript, $input[1]['content']);
 
-            return new MockResponse(json_encode(['status' => 'completed', 'output' => [[
-                'type' => 'message', 'content' => [['type' => 'output_text',
-                    'text' => json_encode(['reply' => $reply, 'handoff' => false], JSON_THROW_ON_ERROR)]],
-            ]]], JSON_THROW_ON_ERROR));
+            return self::assistantResponse($reply, null);
         });
         $meta = new MockHttpClient([
             new MockResponse($this->voiceMetadata($audio)),
